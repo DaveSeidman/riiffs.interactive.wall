@@ -14,10 +14,10 @@ import { BONES, MAX_PEOPLE, projectJoint, proximity } from "./body.js";
 import { getPalette } from "./palette.js";
 import InteractionScene, {SceneCamera} from "./InteractionScene.jsx";
 import ModeProducts from "./ModeProducts.jsx";
-import Magnolias from "./Magnolias.jsx";
 import Blush from "./Blush.jsx";
 import QuietBrandingOverlay from "./QuietBranding.jsx";
 import { Astronaut, BlushObjects, Eclipse } from "./CelestialGuests.jsx";
+import BlushFruit from "./BlushFruit.jsx";
 import { moonVisible, productsVisible } from "./interactions.js";
 import { StellarOrbits } from "./stellar-orbits.js";
 import {
@@ -453,7 +453,7 @@ function Post({ bloom, mode, onReady, engine, onModeChange, modeRequest, pulseRo
     for(const target of [composer.renderTarget1,composer.renderTarget2]) {
       target.depthTexture=new THREE.DepthTexture(3840,1080,THREE.UnsignedIntType);
     }
-    const dof=new FeatherDepthOfField(scene,camera,{additive:true,colorRetention:.4});
+    const dof=new FeatherDepthOfField(scene,camera,{aperture:10,maxBlur:16});
     const astronautDof=new FeatherDepthOfField(scene,camera,{layer:2,isolateEnvironment:false,focus:6,aperture:48,maxBlur:10,occlude:true,foregroundBlur:.08,focusRange:.12});
     const glow = new StableBloomPass(.65,1.15);
     const output = new OutputPass();
@@ -468,6 +468,7 @@ function Post({ bloom, mode, onReady, engine, onModeChange, modeRequest, pulseRo
     composer.copyPass.material.depthTest=false;composer.copyPass.material.depthWrite=false;
     composer.renderToScreen=false;
     const pulseFrame=new THREE.WebGLRenderTarget(3840,1080,{type:THREE.HalfFloatType,depthBuffer:false});
+    const bubbleBackground=new THREE.WebGLRenderTarget(1920,540,{type:THREE.HalfFloatType,depthBuffer:true});
     const blend=new THREE.ShaderMaterial({
       depthTest:false,depthWrite:false,toneMapped:false,
       uniforms:{outgoing:{value:null},incoming:{value:null},amount:{value:0},phase:{value:0},unzip:{value:false}},
@@ -477,7 +478,7 @@ function Post({ bloom, mode, onReady, engine, onModeChange, modeRequest, pulseRo
     const blendQuad=new FullScreenQuad(blend);
     composer.setPixelRatio(1);
     composer.setSize(3840, 1080);
-    return { composer, glow, render, output, dof, astronautDof, pulseFrame, blend, blendQuad, focusPoint:new THREE.Vector3() };
+    return { composer, glow, render, output, dof, astronautDof, pulseFrame, bubbleBackground, blend, blendQuad, focusPoint:new THREE.Vector3() };
   }, [gl, scene, camera]);
   useEffect(() => {
     onReady?.();
@@ -486,7 +487,7 @@ function Post({ bloom, mode, onReady, engine, onModeChange, modeRequest, pulseRo
       pipeline.glow.dispose();
       pipeline.dof.dispose();pipeline.astronautDof.dispose();
       pipeline.output.dispose();
-      pipeline.pulseFrame.dispose();pipeline.blend.dispose();pipeline.blendQuad.dispose();
+      pipeline.pulseFrame.dispose();pipeline.bubbleBackground.dispose();pipeline.blend.dispose();pipeline.blendQuad.dispose();
     };
   }, [pipeline, onReady]);
   const cycle = useRef({elapsed:0, transition:null, switched:false, target:mode, manual:false});
@@ -547,7 +548,19 @@ function Post({ bloom, mode, onReady, engine, onModeChange, modeRequest, pulseRo
       gl.toneMapping=selected==='blush'?THREE.NoToneMapping:THREE.ACESFilmicToneMapping;
       pipeline.dof.enabled=selected==='blush';
       pipeline.astronautDof.enabled=true;
-      pipeline.glow.enabled=selected==='pulse';pipeline.glow.strength=bloom;
+      pipeline.glow.enabled=true;pipeline.glow.strength=selected==='pulse'?bloom:.27;
+      // Capture the scene without bubbles to avoid sampling the active render target.
+      // This runs separately for Blush during a scene transition.
+      const bubbles=selected==='blush' ? scene.getObjectByName('BlushBubbles') : null;
+      if(bubbles && bubbles.count>0){
+        const target=gl.getRenderTarget(), visible=bubbles.visible;
+        try {
+          bubbles.visible=false;
+          gl.setRenderTarget(pipeline.bubbleBackground);
+          gl.clear();gl.render(scene,camera);
+          bubbles.material.uniforms.background.value=pipeline.bubbleBackground.texture;
+        } finally {bubbles.visible=visible;gl.setRenderTarget(target);}
+      }
       pipeline.composer.render();
       return pipeline.composer.readBuffer.texture;
     };
@@ -611,8 +624,8 @@ export default function Starfield({
       {(mode==='blush'||overlap) && <group ref={blushRoot} name="BlushScene">
         <Blush key={fluidVersion} engine={engine} settings={settings} />
         <BlushObjects engine={engine} />
+        <BlushFruit engine={engine} />
         <ModeProducts engine={engine} mode="blush"/>
-        <Magnolias engine={engine}/>
         <QuietBrandingOverlay engine={engine} mode="blush"/>
       </group>}
       {(mode==='pulse'||overlap) && <group ref={pulseRoot} name="PulseScene">
@@ -621,9 +634,9 @@ export default function Starfield({
         <InteractionScene engine={engine} />
         <ModeProducts engine={engine} mode="pulse"/>
         <Eclipse engine={engine} />
+        <Astronaut engine={engine}/>
         <QuietBrandingOverlay engine={engine} mode="pulse"/>
       </group>}
-      <Astronaut engine={engine}/>
       <Skeletons engine={engine} visible={settings.skeletons} />
       <Post pulseRoot={pulseRoot} blushRoot={blushRoot} setOverlap={setOverlap} bloom={settings.bloom} mode={mode} onReady={onReady} engine={engine} onModeChange={onModeChange} modeRequest={modeRequest} />
     </Canvas>

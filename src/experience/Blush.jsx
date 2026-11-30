@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
-import Feathers from "./Feathers.jsx";
+import BlushPetals from "./BlushPetals.jsx";
 import { SkeletonFlow, MAX_FLOW_POINTS } from "./fluid-motion.js";
 import {
   fluidVertex,
@@ -317,7 +317,7 @@ export default function Blush({ engine, settings }) {
         frustumCulled={false}
         renderOrder={-1}
       />
-      <Feathers field={field} engine={engine} />
+      <BlushPetals engine={engine} />
       <points
         geometry={field.dustGeometry}
         material={field.dustMaterial}

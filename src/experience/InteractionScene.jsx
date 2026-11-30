@@ -4,9 +4,11 @@ import * as THREE from "three";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { moonVisible, productsVisible } from "./interactions.js";
-import { depthScale, screenToWorld, verticalFov, MOON_Z } from "./scene-space.js";
+import { blushBottleFraming, CAMERA_Z, depthScale, screenToWorld, verticalFov, MOON_Z } from "./scene-space.js";
 import { smoothMotion } from "./smooth-motion.js";
-import { prepareBottleMaterials } from "./bottle-materials.js";
+import { prepareBlushBottleMaterials, prepareBottleMaterials } from "./bottle-materials.js";
+
+import { applyBlushReflections } from "./blush-reflections.js";
 
 export function SceneCamera({ engine }) {
   const { camera, gl, scene } = useThree();
@@ -191,11 +193,14 @@ function labelTexture(name, index) {
   return texture;
 }
 
-export function ProductBottle({ engine, index, modelIndex=index, name, color }) {
+export function ProductBottle({ engine, index, modelIndex=index, name, color, reflectionMap }) {
   const group = useRef(),
     cap = useRef();
   const motion=useRef(null);
   const [asset, setAsset] = useState(null);
+  useEffect(() => {
+    if (asset && reflectionMap) applyBlushReflections(asset, reflectionMap);
+  }, [asset, reflectionMap]);
   const assetNozzle = useMemo(
     () => asset?.getObjectByName("SprayOrigin"),
     [asset],
@@ -223,6 +228,7 @@ export function ProductBottle({ engine, index, modelIndex=index, name, color }) 
       .then((gltf) => {
         if (!gltf) return;
         loaded = prepareBottleMaterials(gltf.scene);
+        if (modelIndex === 1) prepareBlushBottleMaterials(loaded);
         const box = new THREE.Box3().setFromObject(loaded),
           size = box.getSize(new THREE.Vector3()),
           center = box.getCenter(new THREE.Vector3());
@@ -249,8 +255,9 @@ export function ProductBottle({ engine, index, modelIndex=index, name, color }) 
       loaded?.traverse((object) => {
         object.geometry?.dispose();
         for (const material of [object.material].flat().filter(Boolean)) {
-          for (const value of Object.values(material))
-            if (value?.isTexture) value.dispose();
+          // The reflection map belongs to the shared Blush studio render target.
+          for (const [key, value] of Object.entries(material))
+            if (key !== "envMap" && value?.isTexture) value.dispose();
           material.dispose();
         }
       });
@@ -282,22 +289,32 @@ export function ProductBottle({ engine, index, modelIndex=index, name, color }) 
     const system = engine.interactions,
       b = system.bottles[index],
       t = system.time;
-    motion.current ??= {x:b.x,y:b.y,z:b.z,rx:0,ry:0,rz:0,scale:b.scale,capY:.32,capZ:0};
+    motion.current ??= {x:b.x,y:b.y,z:b.z,rx:0,ry:0,rz:0,scale:b.scale,capY:.32,capZ:0,perspective:0};
     const state=motion.current;
     for(const axis of ['x','y','z'])smoothMotion(state,axis,b[axis],dt,8);
-    group.current.position.set(state.x,state.y,state.z);
     const ritual = ["arrive", "settle", "spritz"].includes(b.phase);
     const flight = ["retreat", "hidden", "emerge"].includes(b.phase);
-    const rotations={rx:Math.sin(t*.5+index)*.055,
-      ry:flight?b.flightYaw:Math.sin(t*.27+index)*.28,
+    if (modelIndex === 1) smoothMotion(state, "perspective", flight ? 0 : 1, dt, 8);
+    const framing = modelIndex === 1
+      ? blushBottleFraming(state.x, state.z, engine.wall.width, state.perspective)
+      : null;
+    const positionScale = framing?.positionScale ?? 1;
+    const position = group.current.position;
+    position.set(state.x * positionScale, state.y * positionScale, framing?.z ?? state.z);
+    const blushPitch = framing ? .19 + .10 * framing.closeness : 0;
+    const viewerYaw = Math.atan2(-position.x, CAMERA_Z - position.z);
+    const sway = Math.sin(t*.27+index);
+    const yaw = framing ? viewerYaw - .39 + sway * .19 : flight ? b.flightYaw : sway * .28;
+    const rotations={rx:blushPitch+Math.sin(t*.5+index)*.055,
+      ry:yaw,
       rz:flight?b.flightRoll:ritual?(index ? .13:-.13):Math.sin(t*.6+index*2)*.07};
     for(const axis of ['rx','ry','rz']) {
       const nearest=state[axis]+Math.atan2(Math.sin(rotations[axis]-state[axis]),Math.cos(rotations[axis]-state[axis]));
       smoothMotion(state,axis,nearest,dt,4);
     }
-    group.current.rotation.set(state.rx,state.ry,state.rz);
+    group.current.rotation.set(state.rx,state.ry,state.rz,framing ? "YXZ" : "XYZ");
     smoothMotion(state,'scale',b.scale,dt,6);
-    group.current.scale.setScalar(state.scale*.56*(.96+.08*THREE.MathUtils.clamp((state.z+4)/7,0,1)));
+    group.current.scale.setScalar((framing?.sizeScale ?? 1)*state.scale*.56*(.96+.08*THREE.MathUtils.clamp((state.z+4)/7,0,1)));
     if(cap.current){
       smoothMotion(state,'capY',.32+(ritual ? .13:0),dt,6);
       smoothMotion(state,'capZ',ritual?(index ? .18:-.18):0,dt,6);

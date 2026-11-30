@@ -24,6 +24,15 @@ export function worldToScreen(point, out = {}) {
   out.y = point.y / scale;
   return out;
 }
+// A closer product view adds depth without widening the lens across the wall.
+export function blushBottleFraming(x, z, wallWidth, amount = 1) {
+  const screenX = x / depthScale(z);
+  const edge = Math.max(0, Math.min(1, (Math.abs(screenX) / (wallWidth * .5) - .18) / .70));
+  const closeness = amount * (1 - edge * edge * (3 - 2 * edge));
+  const nearerZ = z + Math.min(2.6, Math.max(0, CAMERA_Z - z - 3)) * closeness;
+  const positionScale = depthScale(nearerZ) / depthScale(z);
+  return { z: nearerZ, positionScale, sizeScale: positionScale ** .68, closeness };
+}
 export function verticalFov(height) {
   return (2 * Math.atan(height / (2 * interactionDistance)) * 180) / Math.PI;
 }

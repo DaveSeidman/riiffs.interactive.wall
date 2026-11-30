@@ -1,18 +1,22 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { Suspense, useEffect, useMemo } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
-import { petalGeometry, petalMaterial } from './petal-geometry.js';
+import { petalMaterial } from './petal-geometry.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { useLoader } from '@react-three/fiber';
 import { FeatherMotion } from './feather-motion.js';
 import { depthScale } from './scene-space.js';
 import { fluidVertex } from './fluid-shaders.js';
 
 class FeatherField {
-  constructor() {
+  constructor(geometries) {
     this.motion=new FeatherMotion();
-    this.geometry=petalGeometry();
+    this.geometries=geometries;
     this.material=petalMaterial();
-    this.mesh=new THREE.InstancedMesh(this.geometry,this.material,this.motion.feathers.length);
-    this.mesh.layers.set(1);this.mesh.name='RosePetals';this.mesh.userData.feathers=this.motion.feathers;this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);this.mesh.frustumCulled=false;
+    this.meshes=geometries.map((geometry,variant)=>{
+      const mesh=new THREE.InstancedMesh(geometry,this.material,Math.ceil((this.motion.feathers.length-variant)/geometries.length));
+      mesh.layers.set(1);mesh.name='RosePetals';mesh.userData.feathers=this.motion.feathers;mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);mesh.frustumCulled=false;return mesh;
+    });
     this.dummy=new THREE.Object3D();this.air=new Float32Array(64*18*4);this.sampleAge=1;
     this.target=new THREE.WebGLRenderTarget(64,18,{type:THREE.FloatType,depthBuffer:false});
     this.airMaterial=new THREE.ShaderMaterial({vertexShader:fluidVertex,
@@ -49,20 +53,23 @@ class FeatherField {
       const depth=depthScale(p.z),d=this.dummy;
       d.position.set((p.u-.5)*engine.wall.width*depth,(p.v-.5)*engine.wall.height*depth,p.z);
       d.rotation.set(p.pitch,p.yaw,p.roll);d.scale.setScalar(p.size);
-      d.updateMatrix();this.mesh.setMatrixAt(i,d.matrix);
+      d.updateMatrix();this.meshes[i%this.meshes.length].setMatrixAt(Math.floor(i/this.meshes.length),d.matrix);
     });
-    this.mesh.instanceMatrix.needsUpdate=true;
+    this.meshes.forEach(mesh=>{mesh.instanceMatrix.needsUpdate=true;});
   }
-  dispose(){this.mesh.dispose();this.geometry.dispose();this.material.dispose();this.target.dispose();this.airMaterial.dispose();this.quad.geometry.dispose();}
+  dispose(){this.meshes.forEach(mesh=>mesh.dispose());this.geometries.forEach(g=>g.dispose());this.material.dispose();this.target.dispose();this.airMaterial.dispose();this.quad.geometry.dispose();}
 }
-export default function Feathers({field,engine}) {
-  const {gl}=useThree(),feathers=useMemo(()=>new FeatherField(),[]);
+function PetalField({field,engine}) {
+  const gltf=useLoader(GLTFLoader,`${import.meta.env.BASE_URL}models/petals/rose-petals.glb`);
+  const {gl}=useThree(),feathers=useMemo(()=>new FeatherField(['Petal_Broad','Petal_Cupped','Petal_Wavy'].map(name=>gltf.scene.getObjectByName(name).geometry.clone())),[gltf]);
   useEffect(()=>()=>feathers.dispose(),[feathers]);
   useFrame((_,dt)=>feathers.tick(gl,field,engine,dt),-1.7);
   return <group name="FloatingRosePetals">
-    <primitive object={feathers.mesh}/>
+    {feathers.meshes.map((mesh,i)=><primitive key={i} object={mesh}/>)}
     <hemisphereLight onUpdate={light=>light.layers.enable(1)} args={['#ffffff','#64506e',.65]}/>
     <directionalLight onUpdate={light=>light.layers.enable(1)} position={[-3,4,6]} intensity={1.45} color="#fff7ff"/>
     <directionalLight onUpdate={light=>light.layers.enable(1)} position={[3,0,-2]} intensity={.45} color="#e8eeff"/>
   </group>;
 }
+
+export default function Feathers(props) { return <Suspense fallback={null}><PetalField {...props}/></Suspense>; }

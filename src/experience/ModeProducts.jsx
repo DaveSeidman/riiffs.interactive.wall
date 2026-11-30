@@ -1,28 +1,35 @@
-import React,{Suspense,useMemo,useRef,useEffect} from 'react';
+import React,{Suspense,useMemo,useRef,useEffect,useState} from 'react';
 import {useLoader,useFrame,useThree} from '@react-three/fiber';
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {ProductBottle} from './InteractionScene.jsx';
-import {prepareBottleMaterials} from './bottle-materials.js';
+import {prepareBlushBottleMaterials,prepareBottleMaterials} from './bottle-materials.js';
 import {QuietBranding} from './quiet-branding.js';
-import {depthScale,screenToWorld} from './scene-space.js';
+import {blushBottleFraming,CAMERA_Z,depthScale,screenToWorld} from './scene-space.js';
 import {projectJoint} from './body.js';
+import {applyBlushReflections,createBlushReflections} from './blush-reflections.js';
 
-function Hero({engine,mode}){
+function Hero({engine,mode,reflectionMap}){
  const {scene}=useThree(),root=useRef(),pose=useRef(),title=useRef();
  const gltf=useLoader(GLTFLoader,`${import.meta.env.BASE_URL}models/products/product-0${mode==='pulse'?1:2}.glb`);
  const model=useMemo(()=>{
   const clone=gltf.scene.clone(true);
   clone.traverse(o=>{if(o.isMesh)o.material=Array.isArray(o.material)?o.material.map(m=>m.clone()):o.material.clone();});
   prepareBottleMaterials(clone);
+  if(mode==='blush')prepareBlushBottleMaterials(clone);
   const box=new THREE.Box3().setFromObject(clone),center=box.getCenter(new THREE.Vector3());
   const scale=.88/box.getSize(new THREE.Vector3()).y;
   clone.scale.setScalar(scale);clone.position.copy(center).multiplyScalar(-scale);
   clone.traverse(o=>{if(o.isMesh)for(const m of [o.material].flat()){
-   m.userData.heroOpacity=m.opacity;m.userData.heroDepthWrite=m.depthWrite;m.transparent=true;
+   m.userData.heroOpacity=m.opacity;m.userData.heroDepthWrite=m.depthWrite;
+   m.userData.heroCapture=mode==='blush' && ['liquid','shimmer','label'].includes(o.userData.role);
+   m.transparent=!m.userData.heroCapture;
   }});
   return clone;
- },[gltf]);
+ },[gltf,mode]);
+ useEffect(()=>{
+  if(reflectionMap)applyBlushReflections(model,reflectionMap);
+ },[model,reflectionMap]);
  const label=useMemo(()=>{
   const canvas=document.createElement('canvas');canvas.width=1024;canvas.height=180;
   const ctx=canvas.getContext('2d');ctx.fillStyle='#ffffff';ctx.textAlign='center';
@@ -31,7 +38,7 @@ function Hero({engine,mode}){
   const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;return texture;
  },[mode]);
  useEffect(()=>()=>{label.dispose();model.traverse(o=>{if(o.isMesh)for(const m of [o.material].flat())m.dispose();});},[label,model]);
- const state=useMemo(()=>new QuietBranding({hw:.54,hh:.64,alternate:true}),[]);
+ const state=useMemo(()=>new QuietBranding({hw:.54,hh:.64,alternate:true,centerVertical:mode==='blush'}),[]);
  const temp=useMemo(()=>({p:new THREE.Vector3(),s:new THREE.Vector3(),age:0,hold:0,last:null,side:mode==="pulse"?1:-1}),[]);
  useFrame((_,delta)=>{
   const dt=engine.paused?0:Math.min(delta,.05);temp.age+=dt;
@@ -64,16 +71,33 @@ function Hero({engine,mode}){
   root.current.visible=!!m.slot&&m.opacity>0;
   root.current.userData.slot=m.slot;
   if(m.slot){
-   // Keep the entire bottle and lockup inside the wall.
-   const y=THREE.MathUtils.clamp(m.slot.y,-engine.wall.height/2+.66,engine.wall.height/2-.66);
-   m.slot.y=y;
-   screenToWorld({x:m.slot.x,y:y+.09},3,root.current.position);
-   root.current.scale.setScalar(depthScale(3)*(.97+.03*(m.opacity??0)));
+   const p=root.current.position;
+   screenToWorld({x:m.slot.x,y:0},3,p);
+   const framing=mode==='blush' ? blushBottleFraming(p.x,p.z,engine.wall.width) : null;
+   const scale=depthScale(3)*(.97+.03*(m.opacity??0))*(framing?.sizeScale??1);
+   // Reserve room for the lockup when the closer view enlarges the bottle.
+   const margin=.66*(framing ? framing.sizeScale/framing.positionScale : 1);
+   const yLimit=Math.max(0,engine.wall.height/2-margin);
+   m.slot.y=THREE.MathUtils.clamp(m.slot.y,-yLimit,yLimit);
+   screenToWorld({x:m.slot.x,y:m.slot.y+(mode==='blush'?0:.09)},framing?.z??3,p);
+   root.current.scale.setScalar(scale);
   }
-  pose.current.rotation.set(-.12+Math.sin(temp.age*.17)*.025,-.32+temp.age*Math.PI/24,-.16+Math.sin(temp.age*.11)*.025);
+ const pitch=mode==='blush'?.29:-.12;
+ const position=root.current.position;
+ const viewerYaw=Math.atan2(-position.x,CAMERA_Z-position.z);
+ const yaw=mode==='blush'
+  ? viewerYaw-.39+Math.sin(temp.age*.38)*.19
+  : -.32+temp.age*Math.PI/24;
+ pose.current.rotation.set(pitch+Math.sin(temp.age*.17)*.025,yaw,-.16+Math.sin(temp.age*.11)*.025,mode==='blush'?'YXZ':'XYZ');
   model.traverse(o=>{if(o.isMesh)for(const mat of [o.material].flat()){
    mat.opacity=mat.userData.heroOpacity*(m.opacity??0);
-   mat.depthWrite=mat.userData.heroDepthWrite&&(m.opacity??0)>.99;
+   if(mat.userData.heroCapture){
+    // Alpha hashing fades the core while keeping it visible in the opaque refraction pass.
+    const fading=(m.opacity??0)<.999;
+    if(mat.alphaHash!==fading){mat.alphaHash=fading;mat.needsUpdate=true;}
+   }else{
+    mat.depthWrite=mat.userData.heroDepthWrite&&(m.opacity??0)>.99;
+   }
   }});
   title.current.material.opacity=(m.opacity??0)*.85;
  },-.25);
@@ -86,8 +110,16 @@ function Hero({engine,mode}){
 }
 export default function ModeProducts({engine,mode}){
  const index=mode==='pulse'?0:1;
+ const {gl}=useThree();
+ const [reflectionMap,setReflectionMap]=useState(null);
+ useEffect(()=>{
+  if(mode!=='blush')return;
+  const target=createBlushReflections(gl);
+  setReflectionMap(target.texture);
+  return ()=>target.dispose();
+ },[gl,mode]);
  return <>
-  <ProductBottle engine={engine} index={0} modelIndex={index} name={`Lunar ${mode==='pulse'?'Pulse':'Blush'}`} color={index?'#e879b4':'#8f7afa'}/>
-  <Suspense fallback={null}><Hero engine={engine} mode={mode}/></Suspense>
+  <ProductBottle engine={engine} index={0} modelIndex={index} reflectionMap={reflectionMap} name={`Lunar ${mode==='pulse'?'Pulse':'Blush'}`} color={index?'#e879b4':'#8f7afa'}/>
+  <Suspense fallback={null}><Hero engine={engine} mode={mode} reflectionMap={reflectionMap}/></Suspense>
  </>;
 }

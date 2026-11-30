@@ -22,7 +22,7 @@ export function petalGeometry(){
 export function petalMaterial(){
  const material=new THREE.MeshPhysicalMaterial({color:'white',vertexColors:true,roughness:.65,
   metalness:0,envMapIntensity:0,sheen:.5,sheenColor:new THREE.Color('#f7d5ff'),sheenRoughness:.7,
-  side:THREE.DoubleSide,transparent:true,opacity:.48,blending:THREE.AdditiveBlending,forceSinglePass:true,depthWrite:false,depthTest:false});
+  side:THREE.DoubleSide,transparent:true,opacity:.58,blending:THREE.AdditiveBlending,forceSinglePass:true,depthWrite:false,depthTest:false});
  material.onBeforeCompile=shader=>{
   shader.vertexShader='varying vec2 vPetalUv;\n'+shader.vertexShader;
   shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvPetalUv=uv;');
@@ -33,11 +33,20 @@ export function petalMaterial(){
    vec2 edgeDistance=min(vPetalUv,1.-vPetalUv);
    vec2 edgeFade=smoothstep(vec2(0.),edgeWidth,edgeDistance);
    diffuseColor.a*=edgeFade.x*edgeFade.y;
-   float branch=sin((x/(.22+y*.8)+.08*sin(y*19.))*95.);
-   float veins=pow(abs(branch),18.)*.13;
-   diffuseColor.rgb*=1.-veins;
-   diffuseColor.rgb+=vec3(.025,.014,.029)*pow(1.-abs(x),30.);
+   // Veins fan outward from the pale base, with finer offshoots.
+   float fan=x/(.16+y*.90);
+   float warp=.025*sin(y*13.+fan*5.);
+   float mainPhase=(fan+warp)*19.;
+   float mainDist=abs(sin(mainPhase));
+   float mainVeins=1.-smoothstep(.035,.035+max(fwidth(mainPhase)*1.4,.025),mainDist);
+   float branchPhase=(fan+warp)*38.+y*17.+sin(fan*14.)*.8;
+   float branchDist=abs(sin(branchPhase));
+   float branches=1.-smoothstep(.025,.025+max(fwidth(branchPhase)*1.4,.025),branchDist);
+   float center=1.-smoothstep(.012,.012+max(fwidth(x)*1.5,.008),abs(x));
+   float fade=smoothstep(.04,.2,y)*(1.-smoothstep(.88,1.,y));
+   float veins=fade*(mainVeins*.15+branches*.055+center*.12);
+   diffuseColor.rgb=mix(diffuseColor.rgb,vec3(1.,.82,.88),clamp(veins,0.,.35));
   `);
  };
- material.customProgramCacheKey=()=> 'rose-petal-additive-v2';return material;
+ material.customProgramCacheKey=()=> 'rose-petal-additive-v3';return material;
 }

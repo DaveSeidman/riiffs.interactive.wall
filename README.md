@@ -53,14 +53,11 @@ The astronaut’s leg cycle is slightly quicker than his arm strokes. His attitu
 angular springs with a small settling overshoot, turn-driven banking, and independent
 pitch and roll drift rather than a fixed upright yaw axis.
 
-Blush replaces the dandelions with 64 white 3D feathers, each modelled with a curved
-shaft, 180 individual round barbs, 1,080 branching barbules and loose down. They use
-24% opacity and additive blending, with physical depth spanning z=-12 to z=8 (plus
-slow drift), so perspective produces a much wider range of apparent sizes. A separate
-feather render and depth pass adds circular bokeh without blurring the pink fluid.
-They drift, flutter and accelerate smoothly with the tracked movement's airflow.
-The astronaut's white suit has .24 roughness and smoothly dims to 22% lighting at
-background distance. The colorful sphere uses larger black fragments with broad
+Blush contains 48 falling rose petals using five curved Blender meshes at varied
+depths. They tumble, flutter and drift sideways in gusts. A separate depth pass
+softens petals while keeping the pink fluid sharp. Small raspberries
+rise in nearby bubble streams when a guest approaches, then sink as the streams
+stop after the guest leaves. The astronaut appears in Pulse. The colorful sphere uses larger black fragments with broad
 blue / magenta / coral gaps, recreating the first broken-crust treatment.
 
 A low-opacity RiiFFS / LUNAR lockup waits for a clear region in either mode. It avoids

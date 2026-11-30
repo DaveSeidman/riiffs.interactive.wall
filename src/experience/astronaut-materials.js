@@ -8,7 +8,7 @@ export function prepareAstronautMaterial(source) {
   const depthLight={value:1};
   material.userData.depthLight=depthLight;
   material.envMapIntensity=metal ? .22 : .055;
-  material.color?.multiplyScalar(.72);
+  material.color?.multiplyScalar(white ? .82 : .72);
   if(material.clearcoat>0){
     material.clearcoat=Math.min(material.clearcoat,.28);
     material.clearcoatRoughness=Math.max(material.clearcoatRoughness,.23);

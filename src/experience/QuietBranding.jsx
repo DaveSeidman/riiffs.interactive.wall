@@ -8,7 +8,7 @@ import {depthScale} from './scene-space.js';
 function Branding({engine,mode}){
  const {scene}=useThree(),root=useRef(),logo=useRef(),lunar=useRef();
  const image=useLoader(THREE.TextureLoader,`${import.meta.env.BASE_URL}branding/riiffs-logo.png`);
- const state=useMemo(()=>new QuietBranding(),[]);
+ const state=useMemo(()=>new QuietBranding({padding:.08,wait:.5,fadeIn:1.5,cooldown:0,centerVertical:true}),[]);
  const temp=useMemo(()=>({p:new THREE.Vector3(),s:new THREE.Vector3(),obstacles:[],age:1}),[]);
  const wordmark=useLoader(THREE.TextureLoader,`${import.meta.env.BASE_URL}branding/lunar-${mode}${mode==='blush'?'-white':''}.svg`);
  wordmark.colorSpace=THREE.SRGBColorSpace;
@@ -26,7 +26,7 @@ function Branding({engine,mode}){
     let parent=o;while(parent){if((parent.name==='PulseScene'&&mode!=='pulse')||(parent.name==='BlushScene'&&mode!=='blush'))return;parent=parent.parent;}
     if(o.name==='HeroProduct' && o.userData.slot){obstacles.push(o.userData.slot);
     }else if(o.name==='RosePetals'){
-     for(const p of o.userData.feathers??[]){const size=p.size/depthScale(p.z);if(size<.28)continue;obstacles.push({x:(p.u-.5)*engine.wall.width,y:(p.v-.5)*engine.wall.height,hw:size*.4,hh:size*.5});}
+     for(const p of o.userData.petals??[]){const size=p.size/depthScale(p.z);if(size<.28)continue;obstacles.push({x:p.x*engine.wall.width,y:p.y*engine.wall.height,hw:size*.4,hh:size*.5});}
     }else if(['SwimmingAstronaut','lunar-moon','CrustedGasPlanet','EclipseSilhouette','perfume-1','perfume-2'].includes(o.name)){
      o.getWorldPosition(temp.p);o.getWorldScale(temp.s);const depth=depthScale(temp.p.z);
      if(depth<=0)return;
@@ -38,9 +38,7 @@ function Branding({engine,mode}){
    });
    temp.obstacles=obstacles;temp.age=0;
   }
-  const hero=root.current.parent.getObjectByName("HeroProduct");
-  const side=hero?.userData.side ?? (mode==="pulse"?1:-1);
-  const m=state.update(temp.obstacles,engine.wall,dt,engine.paused,-side);
+   const m=state.update(temp.obstacles,engine.wall,dt,engine.paused,0);
   root.current.visible=Boolean(m.slot)&&m.alpha>0;
   root.current.userData.slot=m.slot;
   if(m.slot){const depth=depthScale(7);root.current.position.set(m.slot.x*depth,m.slot.y*depth,7);root.current.scale.setScalar(depth*(m.slot.hw/.48));}

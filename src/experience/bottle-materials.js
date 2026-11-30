@@ -1,3 +1,5 @@
+import { DoubleSide } from "three";
+
 /** Keep pigmented interiors in the opaque pass, ahead of their refractive glass shells. */
 export function prepareBottleMaterials(root) {
   const replacements = new Map();
@@ -49,5 +51,94 @@ export function prepareBottleMaterials(root) {
   });
   for (const original of replacements.keys())
     if (!used.has(original)) original.dispose();
+  return root;
+}
+
+// Keep the color pass visible to Three's transmission capture, with fine
+// object-space pigment and flecks that move with the liquid.
+function shadeBlushLiquid(material) {
+  material.roughness = .32;
+  material.clearcoat = .045;
+  material.clearcoatRoughness = .38;
+  material.envMapIntensity = .5;
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = 'varying vec3 vBlushLiquidPosition;\n' + shader.vertexShader;
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      '#include <begin_vertex>\nvBlushLiquidPosition = transformed;',
+    );
+    shader.fragmentShader = `
+      varying vec3 vBlushLiquidPosition;
+      vec3 blushCellHash(vec3 p) {
+        p = fract(p * vec3(.1031, .1030, .0973));
+        p += dot(p, p.yxz + 33.33);
+        return fract((p.xxy + p.yxx) * p.zyx);
+      }
+      vec2 blushFleck(vec3 p, float size, float density) {
+        vec3 seed = blushCellHash(floor(p));
+        vec3 center = .25 + seed * .5;
+        float radius = size * mix(.64, 1.23, seed.y * seed.y);
+        vec3 delta = fract(p) - center;
+        delta.y *= mix(.64, 1.32, seed.z);
+        float distanceToCenter = length(delta);
+        float pixelSize = clamp(length(fwidth(p)) * .4, .01, .61);
+        float coverage = 1. - smoothstep(max(0., radius - pixelSize), radius + pixelSize, distanceToCenter);
+        // Keep a soft contribution when the speck spans less than one pixel.
+        coverage *= radius / (radius + pixelSize);
+        coverage *= step(seed.x, density);
+        float bright = smoothstep(.12, .38, seed.z);
+        return coverage * vec2(bright * mix(.62, 1., seed.y), 1. - bright);
+      }
+    ` + shader.fragmentShader;
+    shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
+      vec3 p = vBlushLiquidPosition;
+      float pearlescence = .5 + .5 * sin(4.9 * p.y + 2.4 * p.x - 2. * p.z);
+      float angle = 1. - abs(dot(normal, normalize(vViewPosition)));
+      vec3 tint = mix(vec3(1.19, .56, .32), vec3(.76, .42, 1.23), pearlescence);
+      outgoingLight += diffuseColor.rgb * tint * (.21 + .25 * angle * angle);
+      // Suspended flecks collect in loose patches, with finer dust between them.
+      float fleckDensity = .5 + .5 * sin(p.y * 8. + p.x * 5. + sin(p.z * 7.));
+      vec2 dust = blushFleck(p * 44., .205, .48 + .42 * fleckDensity);
+      vec2 flakes = blushFleck(p * 23. + vec3(4.3, 8.7, 2.2), .235, .38 + .32 * fleckDensity);
+      float glint = .72 + .28 * pow(max(0., dot(normal, normalize(vec3(-.4, .7, .6)))), 4.);
+      outgoingLight *= 1. - .35 * clamp(dust.y + flakes.y, 0., 1.);
+      outgoingLight += vec3(1., .78, .49) * glint * (dust.x * 2.2 + flakes.x * 3.1);
+      #include <opaque_fragment>
+    `);
+  };
+  material.customProgramCacheKey = () => 'blush-liquid-flecks-v3';
+}
+
+/** Tune the classified meshes in the Blush GLB after normal material preparation. */
+export function prepareBlushBottleMaterials(root) {
+  const prepared = new Set();
+  root.traverse(object => {
+    if (!object.isMesh) return;
+    for (const material of [object.material].flat()) {
+      if (!material || prepared.has(material)) continue;
+      if (object.userData.role === 'glass' && material.isMeshPhysicalMaterial) {
+        object.geometry.computeBoundingBox();
+        const { min, max } = object.geometry.boundingBox;
+        // Three scales this local ray length by the bottle's world transform.
+        const depth = Math.min(max.x - min.x, max.y - min.y, max.z - min.z);
+        material.thickness = .49 * depth;
+        material.transmission = 1;
+        material.ior = 1.49;
+        material.dispersion = .018;
+        material.roughness = .05;
+        material.envMapIntensity = 1.24;
+        // Three draws transparent, double-sided transmission back faces first.
+        material.transparent = true;
+        material.opacity = 1;
+        material.side = DoubleSide;
+        material.forceSinglePass = false;
+        material.depthWrite = true;
+        prepared.add(material);
+      } else if (object.userData.role === 'liquid' && material.isMeshStandardMaterial) {
+        shadeBlushLiquid(material);
+        prepared.add(material);
+      }
+    }
+  });
   return root;
 }
