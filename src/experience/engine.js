@@ -122,27 +122,30 @@ export class ExperienceEngine {
   connect() {
     if (typeof BroadcastChannel === "undefined") return () => {};
     const channel = new BroadcastChannel(CHANNEL);
-    channel.onmessage = ({ data }) => {
-      if (data?.version !== 1 || data.type !== "frame") return;
-      try {
-        this.livePeople = cleanPeople(data.people);
-        this.liveCameraCount = Number.isSafeInteger(data.cameraCount)
-          ? data.cameraCount
-          : data.people.length
-            ? 1
-            : 0;
-        this.liveAt = performance.now();
-      } catch {
-        /* ignore malformed publishers */
-      }
-    };
+    channel.onmessage = ({ data }) => this.receiveLiveFrame(data);
     return () => channel.close();
+  }
+  receiveLiveFrame(data) {
+    if (data?.version !== 1 || data.type !== "frame" || (data.source ?? "live") !== this.source)
+      return;
+    try {
+      this.livePeople = cleanPeople(data.people);
+      this.liveCameraCount = Number.isSafeInteger(data.cameraCount)
+        ? data.cameraCount
+        : this.livePeople.length ? 1 : 0;
+      this.liveAt = performance.now();
+    } catch {
+      // Ignore malformed publishers.
+    }
   }
   setSource(source) {
     this.source = source;
     this.time = 0;
     this.people = [];
     this.paused = false;
+    this.livePeople = [];
+    this.liveCameraCount = 0;
+    this.liveAt = -Infinity;
     this.interactions.reset();
   }
   loadClip(value) {
@@ -213,7 +216,7 @@ export class ExperienceEngine {
               : "walk",
         );
       });
-    } else if (this.source === "live") {
+    } else if (this.source === "live" || this.source === "kinect") {
       if (!this.paused)
         this.people = now - this.liveAt < 500 ? this.livePeople : [];
     } else if (this.clip) {

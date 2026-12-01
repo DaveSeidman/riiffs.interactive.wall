@@ -114,9 +114,21 @@ export function prepareBlushBottleMaterials(root) {
   const prepared = new Set();
   root.traverse(object => {
     if (!object.isMesh) return;
+    const role = object.userData.role;
+    if (role === 'label') {
+      // The lettering is printed on the front of the glass and faces +Z
+      // in bottle space. Keep it in front of the shell's depth surface.
+      object.position.z += .012;
+    }
     for (const material of [object.material].flat()) {
       if (!material || prepared.has(material)) continue;
-      if (object.userData.role === 'glass' && material.isMeshPhysicalMaterial) {
+      if (role === 'label') {
+        // Draw after the transmissive shell. An opaque label is captured by
+        // refraction and then shows up again as external lettering.
+        material.transparent = true;
+        material.depthWrite = false;
+        prepared.add(material);
+      } else if (role === 'glass' && material.isMeshPhysicalMaterial) {
         object.geometry.computeBoundingBox();
         const { min, max } = object.geometry.boundingBox;
         // Three scales this local ray length by the bottle's world transform.
@@ -134,7 +146,7 @@ export function prepareBlushBottleMaterials(root) {
         material.forceSinglePass = false;
         material.depthWrite = true;
         prepared.add(material);
-      } else if (object.userData.role === 'liquid' && material.isMeshStandardMaterial) {
+      } else if (role === 'liquid' && material.isMeshStandardMaterial) {
         shadeBlushLiquid(material);
         prepared.add(material);
       }

@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Kinect Testing</title>
+  </head>
+  <body>
+    <main id="kviews">
+      <section class="panel kworld">
+        <h2>Combined tracking <span>top-down world X / Z · Kinect 1 = origin · 1 m grid</span></h2>
+        <canvas id="top"></canvas>
+        <pre id="stats">–</pre>
+      </section>
+      <!-- one tile per Kinect, built by src/kinect/main.js -->
+      <div id="kcams"></div>
+    </main>
+    <div id="leva"></div>
+    <div id="status"></div>
+    <script type="module" src="/src/kinect/main.js"></script>
+  </body>
+</html>

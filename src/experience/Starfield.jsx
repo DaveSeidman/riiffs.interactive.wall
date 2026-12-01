@@ -8,9 +8,11 @@ import { FullScreenQuad } from "three/addons/postprocessing/Pass.js";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 import { FeatherDepthOfField } from "./FeatherDepthOfField.js";
 import { sceneBlendFragment } from "./ModeTransition.js";
-import { MODE_INTERVAL, TRANSITION_DURATION, transitionFrame, orbitCamera, orbitCrossfade, orbitTwist } from "./mode-transition.js";
+import { TRANSITION_DURATION, transitionFrame, orbitCamera, orbitCrossfade, orbitTwist } from "./mode-transition.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
-import { BONES, MAX_PEOPLE, projectJoint, proximity } from "./body.js";
+import { BONES, MAX_PEOPLE, projectJoint } from "./body.js";
+import { effectProjection } from "./effect-projection.js";
+import { ProductFloor } from "./product-floor.js";
 import { getPalette } from "./palette.js";
 import InteractionScene, {SceneCamera} from "./InteractionScene.jsx";
 import ModeProducts from "./ModeProducts.jsx";
@@ -20,6 +22,7 @@ import { Astronaut, BlushObjects, Eclipse } from "./CelestialGuests.jsx";
 import BlushFruit from "./BlushFruit.jsx";
 import { moonVisible, productsVisible } from "./interactions.js";
 import { StellarOrbits } from "./stellar-orbits.js";
+import { choreographWall } from "./wall-render.js";
 import {
   CAMERA_Z,
   CAMERA_NEAR,
@@ -80,10 +83,10 @@ const vertexShader = `
         energy = influence;
         vec2 n = d/max(dist,.025);
         vec2 tangent = vec2(-n.y,n.x);
-        delta = (n*.42 + tangent*.24) * influence;
+        delta = (n*.28 + tangent*.16) * influence;
       }
     }
-    p += delta * uStrength * (.7 + aSeed.z*.5);
+    p += delta * uStrength * .8 * (.7 + aSeed.z*.5);
     vOrbit=smoothstep(0.,1.,aOrbit.z);
     p=mix(p,aOrbit.xy,vOrbit);
     energy*=1.-vOrbit*.8;
@@ -206,7 +209,7 @@ function Stars({ engine, settings }) {
     u.uWall.value.set(engine.wall.width, engine.wall.height);
     u.uStrength.value = settings.strength;
     u.uRadius.value = settings.radius;
-    u.uExposure.value = settings.exposure;
+    u.uExposure.value = settings.exposure * 2;
     const system = engine.interactions,
       m = system.moon;
     const links = system.bottles.map((b,i) =>
@@ -215,7 +218,7 @@ function Stars({ engine, settings }) {
             key: `${engine.source}:${system.config.scene}:${b.hand}`,
             strength: b.attraction,
             hand: b.linkTarget,
-            bottle: { x: b.x, y: b.y },
+            bottle: b.displayPosition ?? b,
           }
         : null,
     );
@@ -244,8 +247,9 @@ function Stars({ engine, settings }) {
     );
     for (let i = 0; i < 2; i++) {
       const b = system.bottles[i];
-      const screen = worldToScreen(b),
-        perspective = 1 / depthScale(b.z);
+      const position = b.displayPosition ?? b;
+      const screen = worldToScreen(position),
+        perspective = 1 / depthScale(position.z);
       u.uBottles.value[i].set(
         screen.x,
         screen.y,
@@ -259,21 +263,25 @@ function Stars({ engine, settings }) {
     u.uCold.value.set(palette.cold);
     u.uMid.value.set(palette.mid);
     u.uHot.value.set(palette.hot);
+    const { project, minVisibility } = effectProjection(
+      engine.wall,
+      engine.source === "kinect" ? engine.kinectOutputFraming : null,
+      0.4,
+    );
     let n = 0;
     for (const person of engine.people)
       for (const [ai, bi] of BONES) {
         const a = person.joints[ai],
           b = person.joints[bi];
-        if (!a?.p3 || !b?.p3 || a.vis < 0.4 || b.vis < 0.4) continue;
-        const pa = projectJoint(a.p3, engine.wall),
-          pb = projectJoint(b.p3, engine.wall);
-        u.uA.value[n].set(pa.x, pa.y, 0, proximity(pa.distance, engine.wall));
-        u.uB.value[n].set(pb.x, pb.y, 0, proximity(pb.distance, engine.wall));
+        if (!a?.p3 || !b?.p3 || a.vis < minVisibility || b.vis < minVisibility) continue;
+        const pa = project(a.p3), pb = project(b.p3);
+        u.uA.value[n].set(pa.x, pa.y, 0, pa.influence);
+        u.uB.value[n].set(pb.x, pb.y, 0, pb.influence);
         n++;
         if (n === MAX_SEGMENTS) break;
       }
     u.uCount.value = n;
-  }, -2);
+  }, -.4);
   return (
     <points ref={points} geometry={geometry} frustumCulled={false}>
       <shaderMaterial
@@ -319,12 +327,19 @@ function Skeletons({ engine, visible }) {
     geometry.attributes.position.needsUpdate = true;
   }, -1);
   return (
-    <lineSegments geometry={geometry} frustumCulled={false}>
+    <lineSegments
+      name="SkeletonOverlay"
+      geometry={geometry}
+      visible={visible}
+      renderOrder={900}
+      frustumCulled={false}
+    >
       <shaderMaterial
         vertexShader="void main(){gl_Position=vec4(position,1.);}"
         fragmentShader="void main(){gl_FragColor=vec4(.70,.65,1.,.65);}"
         transparent
         depthTest={false}
+        depthWrite={false}
       />
     </lineSegments>
   );
@@ -437,21 +452,24 @@ function Atmosphere({ engine, settings }) {
   );
 }
 
-function FrameDriver({ engine, settings }) {
+function FrameDriver({ engine, settings, wallRender }) {
   useFrame((_, dt) => {
     engine.skySpeed = settings.drift;
+    if (wallRender) choreographWall(engine, wallRender);
     engine.step(dt);
   }, -3);
   return null;
 }
 
-function Post({ bloom, mode, onReady, engine, onModeChange, modeRequest, pulseRoot, blushRoot, setOverlap }) {
+function Post({ bloom, mode, onReady, engine, onModeChange, modeRequest, pulseRoot, blushRoot, setOverlap, wallRender }) {
   const { gl, scene, camera } = useThree();
+  const productFloor = useMemo(() => new ProductFloor(), []);
+  const { width = 3840, height = 1080 } = wallRender ?? {};
   const pipeline = useMemo(() => {
     const composer = new EffectComposer(gl);
     const render = new RenderPass(scene, camera);
     for(const target of [composer.renderTarget1,composer.renderTarget2]) {
-      target.depthTexture=new THREE.DepthTexture(3840,1080,THREE.UnsignedIntType);
+      target.depthTexture=new THREE.DepthTexture(width,height,THREE.UnsignedIntType);
     }
     const dof=new FeatherDepthOfField(scene,camera,{aperture:10,maxBlur:16});
     const astronautDof=new FeatherDepthOfField(scene,camera,{layer:2,isolateEnvironment:false,focus:6,aperture:48,maxBlur:10,occlude:true,foregroundBlur:.08,focusRange:.12});
@@ -467,19 +485,20 @@ function Post({ bloom, mode, onReady, engine, onModeChange, modeRequest, pulseRo
 
     composer.copyPass.material.depthTest=false;composer.copyPass.material.depthWrite=false;
     composer.renderToScreen=false;
-    const pulseFrame=new THREE.WebGLRenderTarget(3840,1080,{type:THREE.HalfFloatType,depthBuffer:false});
-    const bubbleBackground=new THREE.WebGLRenderTarget(1920,540,{type:THREE.HalfFloatType,depthBuffer:true});
+    const pulseFrame=new THREE.WebGLRenderTarget(width,height,{type:THREE.HalfFloatType,depthBuffer:false});
+    const bubbleBackground=new THREE.WebGLRenderTarget(Math.ceil(width/2),Math.ceil(height/2),{type:THREE.HalfFloatType,depthBuffer:true});
     const blend=new THREE.ShaderMaterial({
       depthTest:false,depthWrite:false,toneMapped:false,
-      uniforms:{outgoing:{value:null},incoming:{value:null},amount:{value:0},phase:{value:0},unzip:{value:false}},
+      uniforms:{outgoing:{value:null},incoming:{value:null},amount:{value:0},phase:{value:0},unzip:{value:false},
+        reserveLogo:{value:!!wallRender},logoField:{value:new THREE.Vector3()}},
       vertexShader:'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}',
       fragmentShader:sceneBlendFragment,
     });
     const blendQuad=new FullScreenQuad(blend);
     composer.setPixelRatio(1);
-    composer.setSize(3840, 1080);
+    composer.setSize(width, height);
     return { composer, glow, render, output, dof, astronautDof, pulseFrame, bubbleBackground, blend, blendQuad, focusPoint:new THREE.Vector3() };
-  }, [gl, scene, camera]);
+  }, [gl, scene, camera, width, height, wallRender]);
   useEffect(() => {
     onReady?.();
     return () => {
@@ -490,28 +509,21 @@ function Post({ bloom, mode, onReady, engine, onModeChange, modeRequest, pulseRo
       pipeline.pulseFrame.dispose();pipeline.bubbleBackground.dispose();pipeline.blend.dispose();pipeline.blendQuad.dispose();
     };
   }, [pipeline, onReady]);
-  const cycle = useRef({elapsed:0, transition:null, switched:false, target:mode, manual:false});
+  const cycle = useRef({transition:null, switched:false, target:mode});
   useFrame((_, dt) => {
     const c = cycle.current;
-    if (!engine.paused) c.elapsed += dt;
     if (c.transition === null) {
       const requested = modeRequest?.current;
-      if (requested) {
-        modeRequest.current = null;
-        c.elapsed = 0;
-      }
-      const automatic = !engine.paused && c.elapsed >= MODE_INTERVAL;
-      if ((requested && requested !== mode) || automatic) {
-        c.target = requested || (mode === "blush" ? "pulse" : "blush");
+      if (requested) modeRequest.current = null;
+      if (requested && requested !== mode) {
+        c.target = requested;
         c.spin=mode==="pulse" && c.target==="blush";
         setOverlap(true);
-        c.manual = Boolean(requested);
         c.transition = 0;
-        c.elapsed = 0;
         c.switched = false;
       }
     }
-    if (c.transition !== null && (!engine.paused || c.manual)) {
+    if (c.transition !== null) {
       c.transition += Math.min(dt, .1);
       const frame = transitionFrame(c.transition,c.spin);
       pipeline.blend.uniforms.phase.value = frame.phase;
@@ -522,7 +534,6 @@ function Post({ bloom, mode, onReady, engine, onModeChange, modeRequest, pulseRo
       if (frame.finished) {
         c.transition = null;
         setOverlap(false);
-        if (c.manual) c.elapsed = 0;
       }
     }
     // Move the actual camera, so foreground and background separate with parallax.
@@ -543,6 +554,16 @@ function Post({ bloom, mode, onReady, engine, onModeChange, modeRequest, pulseRo
       pipeline.astronautDof.material.uniforms.focus.value=THREE.MathUtils.lerp(6,Math.max(.2,-pipeline.focusPoint.z-.08),blend);
     }
     const renderMode=selected=>{
+      if(c.transition!==null && c.spin){
+        const root=(selected==='blush' ? blushRoot : pulseRoot).current;
+        for(const product of root?.children ?? [])
+          if(product.visible && product.userData.productFloor)
+            productFloor.apply(product,engine.wall.height,camera);
+      }
+      if (wallRender) {
+        if (selected === 'blush') pipeline.blend.uniforms.logoField.value.set(.72,.40,.64);
+        else pipeline.blend.uniforms.logoField.value.set(.038,.025,.085);
+      }
       if(pulseRoot.current)pulseRoot.current.visible=selected==='pulse';
       if(blushRoot.current)blushRoot.current.visible=selected==='blush';
       gl.toneMapping=selected==='blush'?THREE.NoToneMapping:THREE.ACESFilmicToneMapping;
@@ -598,6 +619,7 @@ export default function Starfield({
   onModeChange,
   modeRequest,
   onReady,
+  wallRender,
 }) {
   const [overlap,setOverlap]=useState(false);
   const pulseRoot=useRef(),blushRoot=useRef();
@@ -612,21 +634,21 @@ export default function Starfield({
         powerPreference: "high-performance",
       }}
       onCreated={({ gl, scene }) => {
-        gl.setSize(3840, 1080, false);
+        gl.setSize(wallRender?.width ?? 3840, wallRender?.height ?? 1080, false);
         gl.setClearColor("#040616");
         gl.toneMapping = THREE.ACESFilmicToneMapping;
         if (import.meta.env.DEV) window.__LUNAR__ = { engine, gl, scene };
       }}
       camera={CAMERA_OPTIONS}
     >
-      <FrameDriver engine={engine} settings={settings} />
+      <FrameDriver engine={engine} settings={settings} wallRender={wallRender} />
       <SceneCamera engine={engine}/>
       {(mode==='blush'||overlap) && <group ref={blushRoot} name="BlushScene">
         <Blush key={fluidVersion} engine={engine} settings={settings} />
         <BlushObjects engine={engine} />
         <BlushFruit engine={engine} />
         <ModeProducts engine={engine} mode="blush"/>
-        <QuietBrandingOverlay engine={engine} mode="blush"/>
+        {!wallRender && <QuietBrandingOverlay engine={engine} mode="blush"/>}
       </group>}
       {(mode==='pulse'||overlap) && <group ref={pulseRoot} name="PulseScene">
         <Stars engine={engine} settings={settings} />
@@ -635,10 +657,10 @@ export default function Starfield({
         <ModeProducts engine={engine} mode="pulse"/>
         <Eclipse engine={engine} />
         <Astronaut engine={engine}/>
-        <QuietBrandingOverlay engine={engine} mode="pulse"/>
+        {!wallRender && <QuietBrandingOverlay engine={engine} mode="pulse"/>}
       </group>}
       <Skeletons engine={engine} visible={settings.skeletons} />
-      <Post pulseRoot={pulseRoot} blushRoot={blushRoot} setOverlap={setOverlap} bloom={settings.bloom} mode={mode} onReady={onReady} engine={engine} onModeChange={onModeChange} modeRequest={modeRequest} />
+      <Post wallRender={wallRender} pulseRoot={pulseRoot} blushRoot={blushRoot} setOverlap={setOverlap} bloom={settings.bloom} mode={mode} onReady={onReady} engine={engine} onModeChange={onModeChange} modeRequest={modeRequest} />
     </Canvas>
   );
 }

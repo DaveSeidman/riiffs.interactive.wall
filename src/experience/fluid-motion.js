@@ -1,4 +1,5 @@
-import { MAX_PEOPLE, projectJoint, proximity } from "./body.js";
+import { MAX_PEOPLE } from "./body.js";
+import { effectProjection } from "./effect-projection.js";
 
 // Wrists lead; elbows, head and hips pull a broader, gentler wake.
 export const FLOW_JOINTS = [
@@ -21,23 +22,28 @@ export class SkeletonFlow {
     this.time = null;
     this.key = null;
   }
-  sample(people, wall, time, source) {
-    const key = `${source}:${Object.values(wall).join(":")}`;
+  sample(people, wall, time, source, framing) {
+    const kinectOutput = source === "kinect" && framing;
+    const calibration = kinectOutput
+      ? [framing.view, framing.span, framing.cx, framing.cy, framing.cz, framing.mirror]
+      : [];
+    const key = [source, ...Object.values(wall), ...calibration].join(":");
     // Live poses arrive slower than render frames. Consume each observation once.
     if (key === this.key && time === this.time) return [];
     const dt = this.time === null ? 0 : time - this.time;
     const continuous = key === this.key && dt > 0 && dt <= 0.2;
     const next = new Map(),
       impulses = [];
+    const { project, minVisibility } = effectProjection(wall, kinectOutput, 0.55);
     for (const person of people.slice(0, MAX_PEOPLE)) {
       for (const [index, weight] of FLOW_JOINTS) {
         const joint = person.joints[index];
-        if (!joint?.p3 || joint.vis < 0.55) continue;
-        const q = projectJoint(joint.p3, wall);
-        if (![q.x, q.y, q.distance].every(Number.isFinite)) continue;
+        if (!joint?.p3 || joint.vis < minVisibility) continue;
+        const q = project(joint.p3);
+        const close = q.influence;
+        if (![q.x, q.y, close].every(Number.isFinite)) continue;
         const u = q.x / wall.width + 0.5,
           v = q.y / wall.height + 0.5;
-        const close = proximity(q.distance, wall);
         if (u < 0 || u > 1 || v < 0 || v > 1 || close < 0.01) continue;
         const id = `${person.id}:${index}`,
           last = this.previous.get(id);

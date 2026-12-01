@@ -35,6 +35,10 @@ import { PALETTES } from "./palette.js";
 import { SCENES } from "./interactions.js";
 import InteractionControls from "./InteractionControls.jsx";
 import { BLUSH_DEFAULTS } from "./Blush.jsx";
+import KinectSkeletonOverlay from "../kinect/KinectSkeletonOverlay.jsx";
+import { connectKinectPoseFeed } from "../kinect/pose-feed.js";
+import { kinectOutputFraming } from "../kinect/render-poses.js";
+import { WALL_RENDERS } from "./wall-render.js";
 import "./style.css";
 
 const DEFAULT_SETTINGS = {
@@ -85,6 +89,12 @@ const sources = [
     id: "live",
     title: "ZED / stereo session",
     detail: "Live or recorded stereo.",
+    icon: Radio,
+  },
+  {
+    id: "kinect",
+    title: "Kinect v2",
+    detail: "Live infrared and depth tracking.",
     icon: Radio,
   },
 ];
@@ -337,6 +347,14 @@ function FloorPlan({ engine, onChange }) {
 }
 
 function App() {
+  const inputParams = new URLSearchParams(location.search);
+  const requestedSource = inputParams.get("source");
+  const initialSource =
+    requestedSource === "kinect" || requestedSource === "live" ? requestedSource : "simulation";
+  const relayPort = Number(inputParams.get("kinectFeed"));
+  const kinectFeed = Number.isInteger(relayPort) && relayPort > 0 && relayPort <= 65535 ? relayPort : null;
+  const kinectBenchParams = new URLSearchParams();
+  if (inputParams.has("ports")) kinectBenchParams.set("ports", inputParams.get("ports"));
   const engine = useMemo(() => new ExperienceEngine(), []);
   const [mode, setMode] = useState(() =>
     new URLSearchParams(location.search).get("mode") === "blush"
@@ -344,6 +362,25 @@ function App() {
       : "pulse",
   );
   const modeRequest = useRef(null);
+  const switchMode = useCallback(() => {
+    modeRequest.current = mode === "pulse" ? "blush" : "pulse";
+  }, [mode]);
+  useEffect(() => {
+    const hot = import.meta.hot;
+    if (!hot) return;
+    const receive = mode => {
+      if (mode !== "pulse" && mode !== "blush") return;
+      modeRequest.current = mode;
+    };
+    const sync = () => hot.send("lunar:mode-cue:get");
+    hot.on("lunar:mode-cue", receive);
+    hot.on("vite:ws:connect", sync);
+    sync();
+    return () => {
+      hot.off("lunar:mode-cue", receive);
+      hot.off("vite:ws:connect", sync);
+    };
+  }, []);
   const commitMode = useCallback((id) => {
     setMode(id);
     const url = new URL(location.href);
@@ -359,8 +396,13 @@ function App() {
       advancedRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
     }
   };
-  const [settings, setSettings] = useState(DEFAULT_SETTINGS),
-    [source, setSource] = useState(() => new URLSearchParams(location.search).get("source")==="live" ? "live" : "simulation"),
+  const [settings, setSettings] = useState(() => {
+    const overlay = inputParams.get("skeletons");
+    const skeletons = overlay === "1" ||
+      (overlay !== "0" && initialSource === "kinect" && inputParams.has("output"));
+    return { ...DEFAULT_SETTINGS, skeletons };
+  }),
+    [source, setSource] = useState(initialSource),
     [tab, setTab] = useState("scene"),
     [preset, setPreset] = useState("Gravitational");
   const [ready, setReady] = useState(false),
@@ -369,6 +411,9 @@ function App() {
     [presentation, setPresentation] = useState(
       new URLSearchParams(location.search).has("output"),
     );
+  const [skeletonToast, setSkeletonToast] = useState(null);
+  const skeletonToastTimer = useRef(null);
+  const skeletonVisibility = useRef(settings.skeletons);
   const [recording, setRecording] = useState(false),
     [clipName, setClipName] = useState(""),
     [wallOpen, setWallOpen] = useState(true);
@@ -379,15 +424,28 @@ function App() {
     trackerDialogRef = useRef(),
     trackerReady = useRef(false),
     pendingTrackerCommand = useRef(null);
-  const [trackerMounted, setTrackerMounted] = useState(false),
+  const [trackerMounted, setTrackerMounted] = useState(initialSource === "kinect" && !kinectFeed),
     [trackerOpen, setTrackerOpen] = useState(false);
   const [trackerStatus, setTrackerStatus] = useState(null);
   const refresh = () => setUi((v) => v + 1);
   const onReady = useCallback(() => setReady(true), []);
   useEffect(() => {
-    if (new URLSearchParams(location.search).get("source")==="live") engine.setSource("live");
+    if (initialSource !== "simulation") engine.setSource(initialSource);
     return engine.connect();
-  }, [engine]);
+  }, [engine, initialSource]);
+  useEffect(() => {
+    if (source !== "kinect" || !kinectFeed) return;
+    engine.kinectOutputFraming = kinectOutputFraming();
+    const disconnect = connectKinectPoseFeed(
+      kinectFeed,
+      frame => engine.receiveLiveFrame(frame),
+      framing => { engine.kinectOutputFraming = kinectOutputFraming(framing); },
+    );
+    return () => {
+      disconnect();
+      engine.kinectOutputFraming = null;
+    };
+  }, [engine, source, kinectFeed]);
   useEffect(() => {
     const dialog = trackerDialogRef.current;
     if (!dialog) return;
@@ -427,6 +485,42 @@ function App() {
     observer.observe(node);
     return () => observer.disconnect();
   }, []);
+  const applySkeletonVisibility = useCallback((enabled, announce) => {
+    if (skeletonVisibility.current === enabled) return;
+    skeletonVisibility.current = enabled;
+    setSettings(current => ({ ...current, skeletons: enabled }));
+    if (announce) {
+      setSkeletonToast(enabled ? "Skeletons on" : "Skeletons off");
+      clearTimeout(skeletonToastTimer.current);
+      skeletonToastTimer.current = setTimeout(() => setSkeletonToast(null), 1400);
+    }
+  }, []);
+  const setSkeletonVisibility = useCallback((enabled) => {
+    applySkeletonVisibility(enabled, true);
+    if (source === "kinect") import.meta.hot?.send("lunar:skeletons:set", enabled);
+  }, [applySkeletonVisibility, source]);
+  const toggleSkeletons = useCallback(() => {
+    setSkeletonVisibility(!skeletonVisibility.current);
+  }, [setSkeletonVisibility]);
+  useEffect(() => {
+    skeletonVisibility.current = settings.skeletons;
+  }, [settings.skeletons]);
+  useEffect(() => () => clearTimeout(skeletonToastTimer.current), []);
+  useEffect(() => {
+    const hot = import.meta.hot;
+    if (!hot || source !== "kinect") return;
+    const receive = visible => {
+      if (typeof visible === "boolean") applySkeletonVisibility(visible, true);
+    };
+    const sync = () => hot.send("lunar:skeletons:get");
+    hot.on("lunar:skeletons", receive);
+    hot.on("vite:ws:connect", sync);
+    sync();
+    return () => {
+      hot.off("lunar:skeletons", receive);
+      hot.off("vite:ws:connect", sync);
+    };
+  }, [applySkeletonVisibility, source]);
   useEffect(() => {
     const key = (e) => {
       if (
@@ -440,28 +534,39 @@ function App() {
         engine.paused = !engine.paused;
         refresh();
       }
+      if (e.key.toLowerCase() === "s" && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey)
+        toggleSkeletons();
+      if (e.key.toLowerCase() === "m" && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey)
+        switchMode();
       if (e.key.toLowerCase() === "h") setPresentation((v) => !v);
       if (e.key === "Escape") setPresentation(false);
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [engine]);
-  const change = (key, value) => setSettings((s) => ({ ...s, [key]: value }));
+  }, [engine, toggleSkeletons, switchMode]);
+  const change = (key, value) => {
+    if (key === "skeletons") setSkeletonVisibility(value);
+    else setSettings(current => ({ ...current, [key]: value }));
+  };
   const selectSource = (id) => {
     setSource(id);
     engine.setSource(id);
     setError("");
-    if (id === "live") {
-      setTrackerMounted(true);
-      setTrackerOpen(true);
-    } else {
-      setTrackerMounted(false);
-      trackerReady.current = false;
-      setTrackerOpen(false);
-      setTrackerStatus(null);
-    }
+    trackerReady.current = false;
+    pendingTrackerCommand.current = null;
+    setTrackerStatus(null);
+    const hasBench = id === "live" || (id === "kinect" && !kinectFeed);
+    setTrackerMounted(hasBench);
+    setTrackerOpen(hasBench);
   };
   const rescanCameras = () => {
+    if (source === "kinect") {
+      if (!kinectFeed) {
+        setTrackerMounted(true);
+        setTrackerOpen(true);
+      }
+      return;
+    }
     if (source !== "live") {
       setSource("live");
       engine.setSource("live");
@@ -486,6 +591,8 @@ function App() {
         throw new Error("Pose files must be smaller than 80 MB.");
       engine.loadClip(JSON.parse(await file.text()));
       setSource("poses");
+      setTrackerMounted(false);
+      setTrackerOpen(false);
       setClipName(file.name);
       setError("");
     } catch (err) {
@@ -517,7 +624,7 @@ function App() {
     }
   };
   const live =
-    source === "live" &&
+    (source === "live" || source === "kinect") &&
     engine.liveCameraCount > 0 &&
     performance.now() - engine.liveAt < 500;
   const people = engine.people;
@@ -535,23 +642,8 @@ function App() {
           <section className="preview-panel" aria-label="Stage preview">
             <div className="panel-toolbar">
               <div>
-              <div
-                className="experience-modes"
-                role="group"
-                aria-label="Visual mode"
-              >
-                {["pulse", "blush"].map((id) => (
-                  <button
-                    key={id}
-                    className={mode === id ? "selected" : ""}
-                    aria-pressed={mode === id}
-                    onClick={() => {
-                      modeRequest.current = id;
-                    }}
-                  >
-                    {id === "pulse" ? "Pulse" : "Blush"}
-                  </button>
-                ))}
+              <div className="experience-modes" role="status">
+                {mode === "pulse" ? "Pulse" : "Blush"} <kbd>M</kbd>
               </div>
                 <span className="toolbar-dim">
                   / {mode === "blush" ? "Fluid" : currentScene.name}
@@ -561,10 +653,10 @@ function App() {
                 <button
                   className="camera-rescan"
                   onClick={rescanCameras}
-                  disabled={trackerStatus?.busy}
+                  disabled={trackerStatus?.busy || (source === "kinect" && !!kinectFeed)}
                 >
                   <RefreshCw size={12} />
-                  {trackerStatus?.busy ? "Scanning…" : "Rescan cameras"}
+                  {source === "kinect" ? "Kinect settings" : trackerStatus?.busy ? "Scanning…" : "Rescan cameras"}
                 </button>
                 <span className="resolution">3840 × 1080</span>
                 <span className="toolbar-separator" />
@@ -572,9 +664,10 @@ function App() {
                   className={
                     settings.skeletons ? "icon-button active" : "icon-button"
                   }
-                  title="Toggle skeleton overlay"
+                  title="Toggle skeleton overlay (S)"
                   aria-label="Toggle skeleton overlay"
-                  onClick={() => change("skeletons", !settings.skeletons)}
+                  aria-pressed={settings.skeletons}
+                  onClick={toggleSkeletons}
                 >
                   <ScanLine size={15} />
                 </button>
@@ -593,7 +686,7 @@ function App() {
                 <RenderBoundary onError={onReady}>
                   <Starfield
                     engine={engine}
-                    settings={settings}
+                    settings={source === "kinect" ? { ...settings, skeletons: false } : settings}
                     mode={mode}
                     onModeChange={commitMode}
                     modeRequest={modeRequest}
@@ -601,6 +694,7 @@ function App() {
                     onReady={onReady}
                   />
                 </RenderBoundary>
+                {source === "kinect" && settings.skeletons && <KinectSkeletonOverlay engine={engine} />}
               </div>
               {!ready && <div className="loading">INITIALIZING FIELD</div>}
 
@@ -683,19 +777,22 @@ function App() {
                           ? "Scanning cameras…"
                           : trackerStatus?.cameras?.length
                             ? `${trackerStatus.cameras.length} camera(s) · waiting for poses`
-                            : "Connect your ZED or load a stereo session."}
+                            : source === "kinect"
+                              ? kinectFeed ? `Waiting for Kinect poses on port ${kinectFeed}.` : "Waiting for a Kinect relay on ports 8765 and 8766."
+                              : "Connect your ZED or load a stereo session."}
                     </span>
                   </div>
                   <div className="camera-actions">
                     <button
                       className="outline-button"
                       onClick={rescanCameras}
-                      disabled={trackerStatus?.busy}
+                      disabled={trackerStatus?.busy || (source === "kinect" && !!kinectFeed)}
                     >
-                      <RefreshCw size={13} /> Connect / rescan
+                      <RefreshCw size={13} /> {source === "kinect" ? "Kinect settings" : "Connect / rescan"}
                     </button>
                     <button
                       className="text-button"
+                      disabled={source === "kinect" && !!kinectFeed}
                       onClick={() => {
                         setTrackerMounted(true);
                         setTrackerOpen((v) => !v);
@@ -1092,6 +1189,24 @@ function App() {
       >
         <X size={14} /> Exit output <kbd>H</kbd>
       </button>
+      {presentation && source === "kinect" && (
+        <button
+          type="button"
+          className="exit-presentation output-skeletons"
+          aria-pressed={settings.skeletons}
+          onClick={toggleSkeletons}
+        >
+          <ScanLine size={14} /> Skeletons <kbd>S</kbd>
+        </button>
+      )}
+      {presentation && (
+        <div className="exit-presentation output-mode">
+          Press <kbd>M</kbd> for {mode === "pulse" ? "Blush" : "Pulse"}
+        </div>
+      )}
+      {skeletonToast && (
+        <div className="toast skeleton-toast" role="status">{skeletonToast}</div>
+      )}
       {error && (
         <div className="toast" role="alert">
           {error}
@@ -1112,12 +1227,12 @@ function App() {
           onClose={() => setTrackerOpen(false)}
         >
           <div className="embedded-tracker-toolbar">
-            <span>CAMERAS & STEREO SESSIONS</span>
+            <span>{source === "kinect" ? "KINECT CAMERAS & ALIGNMENT" : "CAMERAS & STEREO SESSIONS"}</span>
             <div className="camera-actions">
-              <button className="text-button" onClick={rescanCameras}>
+              {source !== "kinect" && <button className="text-button" onClick={rescanCameras}>
                 <RefreshCw size={12} />
                 Rescan cameras
-              </button>
+              </button>}
               <button
                 className="icon-button"
                 aria-label="Close camera settings"
@@ -1130,7 +1245,10 @@ function App() {
           <iframe
             ref={trackerRef}
             title="Camera settings"
-            src={`${import.meta.env.BASE_URL}tracker.html?embedded=1`}
+            key={source}
+            src={source === "kinect"
+              ? `${import.meta.env.BASE_URL}kinect.html?${kinectBenchParams}`
+              : `${import.meta.env.BASE_URL}tracker.html?embedded=1`}
             allow="camera"
             onLoad={() => {
               trackerReady.current = true;
@@ -1158,4 +1276,21 @@ function App() {
     </div>
   );
 }
-createRoot(document.getElementById("root")).render(<App />);
+function WallRender({ profile, mode }) {
+  const engine = useMemo(() => {
+    const experience = new ExperienceEngine();
+    experience.wall.width = experience.wall.height * profile.width / profile.height;
+    return experience;
+  }, [profile]);
+  return (
+    <div style={{ position: "fixed", left: 0, top: 0, width: profile.width, height: profile.height }}>
+      <Starfield engine={engine} settings={DEFAULT_SETTINGS} mode={mode} wallRender={profile} />
+    </div>
+  );
+}
+const params = new URLSearchParams(location.search);
+const profileId = params.get("render");
+const profile = Object.hasOwn(WALL_RENDERS, profileId) ? WALL_RENDERS[profileId] : null;
+createRoot(document.getElementById("root")).render(profile
+  ? <WallRender profile={profile} mode={params.get("mode") === "blush" ? "blush" : "pulse"} />
+  : <App />);

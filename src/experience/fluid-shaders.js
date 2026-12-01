@@ -98,7 +98,7 @@ export const fluidShaders = {
         float t=clamp(dot(p,ab)/max(dot(ab,ab),.000001),0.,1.);
         vec2 d=p-ab*t;
         float wake=exp(-dot(d,d)/(uRadius*uRadius));
-        velocity+=wake*uPoints[i].zw*uForce/uTexel.y;
+        velocity+=wake*uPoints[i].zw*(uForce*.8)/uTexel.y;
       }
       gl_FragColor=vec4(clamp(velocity,vec2(-450.),vec2(450.)),0.,1.);
     }

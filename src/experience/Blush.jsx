@@ -130,9 +130,9 @@ class FluidField {
       uniforms: {
         uDye: { value: null },
         uContrast: { value: BLUSH_DEFAULTS.fluidContrast },
-        uMagenta: { value: new THREE.Color("#b34b97") },
-        uPink: { value: new THREE.Color("#d59cbe") },
-        uShadow: { value: new THREE.Color("#a43d87") },
+        uMagenta: { value: new THREE.Color("#8f3c79") },
+        uPink: { value: new THREE.Color("#aa7d98") },
+        uShadow: { value: new THREE.Color("#83316c") },
       },
       depthTest: false,
       depthWrite: false,
@@ -198,12 +198,14 @@ class FluidField {
         this.motion.reset();
       } else {
         const sampleTime =
-          engine.source === "live" ? engine.liveAt / 1000 : engine.time;
+          engine.source === "live" || engine.source === "kinect"
+            ? engine.liveAt / 1000 : engine.time;
         const impulses = this.motion.sample(
           engine.people,
           engine.wall,
           sampleTime,
           engine.source,
+          engine.kinectOutputFraming,
         );
         this.impulses = impulses;
         u.uRadius.value = settings.fluidRadius / engine.wall.height;

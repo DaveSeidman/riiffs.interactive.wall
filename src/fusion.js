@@ -117,6 +117,90 @@ export function fuse(dets, maxDist) {
   });
 }
 
+/** Inverse of extrinsicsToPose's rotation: R = Ry(yaw)·Rx(pitch)·Rz(roll) -> degrees. */
+export function rotationToEuler(R) {
+  return {
+    yaw: Math.atan2(R[2], R[8]) / D2R,
+    pitch: Math.asin(Math.max(-1, Math.min(1, R[5]))) / D2R,
+    roll: Math.atan2(R[3], R[4]) / D2R,
+  };
+}
+
+/** Eigen-decomposition of a symmetric 4×4 matrix (cyclic Jacobi). Returns { values, vectors (columns) }. */
+function eigSym4(A) {
+  const a = A.map((r) => r.slice());
+  const V = [0, 1, 2, 3].map((i) => [0, 1, 2, 3].map((j) => (i === j ? 1 : 0)));
+  for (let sweep = 0; sweep < 50; sweep++) {
+    let off = 0;
+    for (let p = 0; p < 4; p++) for (let q = p + 1; q < 4; q++) off += a[p][q] ** 2;
+    if (off < 1e-20) break;
+    for (let p = 0; p < 4; p++)
+      for (let q = p + 1; q < 4; q++) {
+        if (Math.abs(a[p][q]) < 1e-30) continue;
+        const th = (a[q][q] - a[p][p]) / (2 * a[p][q]);
+        const t = Math.sign(th || 1) / (Math.abs(th) + Math.sqrt(th * th + 1));
+        const c = 1 / Math.sqrt(t * t + 1);
+        const s = t * c;
+        for (let k = 0; k < 4; k++) {
+          const akp = a[k][p], akq = a[k][q];
+          a[k][p] = c * akp - s * akq;
+          a[k][q] = s * akp + c * akq;
+        }
+        for (let k = 0; k < 4; k++) {
+          const apk = a[p][k], aqk = a[q][k];
+          a[p][k] = c * apk - s * aqk;
+          a[q][k] = s * apk + c * aqk;
+        }
+        for (let k = 0; k < 4; k++) {
+          const vkp = V[k][p], vkq = V[k][q];
+          V[k][p] = c * vkp - s * vkq;
+          V[k][q] = s * vkp + c * vkq;
+        }
+      }
+  }
+  return { values: [0, 1, 2, 3].map((i) => a[i][i]), vectors: V };
+}
+
+/**
+ * Full rigid transform (rotation + translation, no scale) mapping points b onto points a:
+ * a ≈ R·b + t, least squares (Horn's quaternion method). Needs 3+ pairs, not all on one line.
+ * pairs: [{ a, b }]. Returns { R, t, rms, residuals }.
+ */
+export function solveRigid(pairs) {
+  const n = pairs.length;
+  const mean = (k, f) => pairs.reduce((s, p) => s + p[k][f], 0) / n;
+  const a0 = { x: mean('a', 'x'), y: mean('a', 'y'), z: mean('a', 'z') };
+  const b0 = { x: mean('b', 'x'), y: mean('b', 'y'), z: mean('b', 'z') };
+  const S = { xx: 0, xy: 0, xz: 0, yx: 0, yy: 0, yz: 0, zx: 0, zy: 0, zz: 0 };
+  for (const { a, b } of pairs) {
+    const B = { x: b.x - b0.x, y: b.y - b0.y, z: b.z - b0.z };
+    const A = { x: a.x - a0.x, y: a.y - a0.y, z: a.z - a0.z };
+    for (const i of 'xyz') for (const j of 'xyz') S[i + j] += B[i] * A[j];
+  }
+  const N = [
+    [S.xx + S.yy + S.zz, S.yz - S.zy, S.zx - S.xz, S.xy - S.yx],
+    [S.yz - S.zy, S.xx - S.yy - S.zz, S.xy + S.yx, S.zx + S.xz],
+    [S.zx - S.xz, S.xy + S.yx, -S.xx + S.yy - S.zz, S.yz + S.zy],
+    [S.xy - S.yx, S.zx + S.xz, S.yz + S.zy, -S.xx - S.yy + S.zz],
+  ];
+  const { values, vectors } = eigSym4(N);
+  const best = values.indexOf(Math.max(...values));
+  const [w, x, y, z] = vectors.map((row) => row[best]);
+  const R = [
+    w * w + x * x - y * y - z * z, 2 * (x * y - w * z), 2 * (x * z + w * y),
+    2 * (x * y + w * z), w * w - x * x + y * y - z * z, 2 * (y * z - w * x),
+    2 * (x * z - w * y), 2 * (y * z + w * x), w * w - x * x - y * y + z * z,
+  ];
+  const Rb0 = apply(R, b0);
+  const t = { x: a0.x - Rb0.x, y: a0.y - Rb0.y, z: a0.z - Rb0.z };
+  const residuals = pairs.map(({ a, b }) => {
+    const p = apply(R, b);
+    return Math.hypot(p.x + t.x - a.x, p.y + t.y - a.y, p.z + t.z - a.z);
+  });
+  const rms = Math.sqrt(residuals.reduce((s, r) => s + r * r, 0) / n);
+  return { R, t, rms, residuals };
+}
+
 /**
  * Solve yaw + translation that maps target-camera points onto reference world points.
  * pairs: [{ a: world point (from reference camera), b: target camera point with pitch/roll applied }]

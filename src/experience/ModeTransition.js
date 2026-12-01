@@ -2,11 +2,21 @@
 // then separate vertically to reveal the incoming universe through the opening.
 export const sceneBlendFragment=`
 uniform sampler2D outgoing,incoming;
-uniform float amount,phase;uniform bool unzip;
+uniform float amount,phase;uniform bool unzip,reserveLogo;
+uniform vec3 logoField;
 varying vec2 vUv;
 float ease(float t){t=clamp(t,0.,1.);return t*t*t*(t*(t*6.-15.)+10.);}
 void main(){
- if(!unzip){gl_FragColor=mix(texture2D(outgoing,vUv),texture2D(incoming,vUv),amount);return;}
+ if(!unzip){
+  vec4 frame=mix(texture2D(outgoing,vUv),texture2D(incoming,vUv),amount);
+  if(reserveLogo){
+   // Keep the top-right logo area quiet while feathering it into the scene.
+   vec2 start=smoothstep(vec2(.69,.67),vec2(.79,.78),vUv);
+   vec2 end=1.-smoothstep(vec2(.955,.945),vec2(1.035,1.035),vUv);
+   frame.rgb=mix(frame.rgb,logoField,start.x*start.y*end.x*end.y*.98);
+  }
+  gl_FragColor=frame;return;
+ }
  float grow=ease(phase/.28);
  float opening=ease((phase-.25)/.65);
  float fade=1.-smoothstep(.80,1.,phase);

@@ -80,12 +80,11 @@ export default function BlushFruit({engine}) {
     motion.update(engine.people,engine.wall,delta,engine.paused);
     const t=motion.time, wall=engine.wall;
     for(let i=0;i<motion.streams.length;i++) {
-      const z=-4-i*1.6, depth=depthScale(z), lift=motion.streams[i].lift;
-      const x=(motion.streams[i].fruitX+.008*Math.sin(t*.35+i))*wall.width*depth;
-      const y=(-.66+lift*(.63+.025*Math.sin(t*1.1+i)))*wall.height*depth;
+      const stream=motion.streams[i];
+      const z=-4-i*1.6, depth=depthScale(z);
       const object=fruit.current[i];
-      object.position.set(x,y,z);
-      object.rotation.set(t*.12+i,t*.16+i*.7,t*.09+.12*Math.sin(t*.7+i));
+      object.position.set((stream.berryX??0)*depth,(stream.berryX===null?-.66*wall.height:stream.berryY)*depth,z);
+      object.rotation.set(t*.12+i,t*.16+i*.7,t*.09+.12*Math.sin(t*.7+i)-stream.vx*.55);
       object.scale.setScalar(.22);
     }
     const mesh=bubbles.current;

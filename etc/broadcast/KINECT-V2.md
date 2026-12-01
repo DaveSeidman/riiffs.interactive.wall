@@ -1,4 +1,36 @@
-# Kinect v2 input assessment
+# Kinect v2 wall input
+
+Lunar supports the libfreenect2 tracker from `zed-testing`. It runs MediaPipe on
+infrared or color, converts detected joints to 3D from Kinect depth, and aligns
+and fuses the sensors. In the studio, select **Kinect v2** to open its setup panel.
+
+If the existing tracker is already running with its pose feed on port 8770,
+use it directly so its current camera alignment stays in effect:
+
+- [Pulse output](http://localhost:8081/?mode=pulse&source=kinect&kinectFeed=8770&output)
+- [Blush output](http://localhost:8081/?mode=blush&source=kinect&kinectFeed=8770&output)
+
+Omit `output` to see tracking status and wall calibration controls. The existing
+OBS and NDI route can capture either clean output URL.
+
+To run the tracker in Lunar instead, use `npm run kinect:setup` on macOS. If
+libfreenect2 is already built, use `make -C native LF2=/path/to/libfreenect2/install`.
+
+```sh
+native/build/kinect-bridge --list
+npm run kinect -- --serial FIRST_SERIAL --port 8765
+# In another terminal, if using a second Kinect:
+npm run kinect -- --serial SECOND_SERIAL --port 8766
+```
+
+Use a separate relay per sensor. Existing relays can be reused. Select **Kinect
+v2** or open `/?source=kinect&mode=blush&output` to use the embedded tracker.
+For a single sensor or custom relay ports, add `&ports=8765` or the desired
+comma-separated ports. Use **Kinect settings** to align the sensors and calibrate
+the wall against the resulting world coordinates. Camera settings are saved per
+serial and browser origin.
+
+## Original input assessment
 
 The existing Blush/Pulse renderer accepts fused world skeletons. Kinect v2 would replace the capture and pose source upstream of that interface. The Chrome → OBS → NDI route can remain the same.
 
@@ -22,4 +54,4 @@ The existing room spans roughly 43 ft by 20 ft. Test usable full-body depth at t
 
 The official Kinect v2 SDK supports one sensor per computer. Two SDK-based tracking feeds therefore require separate Windows hosts, or a different capture/body-tracking stack. Dedicated USB controllers alone do not remove this SDK limit. [Microsoft Kinect developer Q&A](https://download.microsoft.com/download/E/B/A/EBA3E93D-E02C-436A-AA9B-698129E521AF/Public%20QA%20Log%20Programming%20the%20Kinect%20for%20Windows%20v2%20Jump%20Start.pdf)
 
-Recommended first prototype is one Windows SDK bridge feeding the existing live skeleton format, followed by a second sensor after validating single-camera tracking. Kinect hardware, SDK compatibility, multi-camera capture and coverage have not been tested here. This document records a design proposal, not an implemented Kinect source.
+The original Windows SDK proposal above was an alternative. The current integration uses the libfreenect2 tracker.

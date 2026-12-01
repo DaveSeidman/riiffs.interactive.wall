@@ -6,6 +6,7 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { moonVisible, productsVisible } from "./interactions.js";
 import { blushBottleFraming, CAMERA_Z, depthScale, screenToWorld, verticalFov, MOON_Z } from "./scene-space.js";
 import { smoothMotion } from "./smooth-motion.js";
+import { ProductFloor } from "./product-floor.js";
 import { prepareBlushBottleMaterials, prepareBottleMaterials } from "./bottle-materials.js";
 
 import { applyBlushReflections } from "./blush-reflections.js";
@@ -197,6 +198,7 @@ export function ProductBottle({ engine, index, modelIndex=index, name, color, re
   const group = useRef(),
     cap = useRef();
   const motion=useRef(null);
+  const floor = useMemo(() => new ProductFloor(), []);
   const [asset, setAsset] = useState(null);
   useEffect(() => {
     if (asset && reflectionMap) applyBlushReflections(asset, reflectionMap);
@@ -321,7 +323,11 @@ export function ProductBottle({ engine, index, modelIndex=index, name, color, re
       cap.current.position.y=state.capY;cap.current.rotation.z=state.capZ;
     }
     // Transform the nozzle with the bottle so the mist always starts at the atomizer.
-    group.current.updateMatrixWorld(true);
+    floor.apply(group.current, engine.wall.height);
+    if (modelIndex === 0) {
+      b.displayPosition ??= new THREE.Vector3();
+      b.displayPosition.copy(position);
+    }
     b.sprayOrigin ??= new THREE.Vector3();
     if (assetNozzle) assetNozzle.getWorldPosition(b.sprayOrigin);
     else
@@ -330,7 +336,7 @@ export function ProductBottle({ engine, index, modelIndex=index, name, color, re
         .applyMatrix4(group.current.matrixWorld);
   }, -0.5);
   return (
-    <group ref={group} name={`perfume-${index + 1}`}>
+    <group ref={group} name={`perfume-${index + 1}`} userData={{ productFloor: true }}>
       {asset ? (
         <primitive object={asset} />
       ) : (

@@ -11,10 +11,14 @@
     "copy-wasm": "mkdir -p public/mediapipe-wasm && cp node_modules/@mediapipe/tasks-vision/wasm/* public/mediapipe-wasm/",
     "predev": "npm run copy-wasm --silent",
     "prebuild": "npm run copy-wasm --silent",
-    "calib": "node scripts/fetch-calib.mjs"
+    "calib": "node scripts/fetch-calib.mjs",
+    "kinect": "node scripts/kinect-server.mjs",
+    "kinect:build": "make -C native",
+    "kinect:setup": "bash scripts/setup-kinect.sh"
   },
   "devDependencies": {
-    "vite": "^8.3.8"
+    "vite": "^8.3.8",
+    "ws": "^8.23.1"
   },
   "dependencies": {
     "@fontsource-variable/dm-sans": "^5.3.0",

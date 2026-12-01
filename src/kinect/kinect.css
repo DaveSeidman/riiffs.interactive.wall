@@ -1,0 +1,104 @@
+/* Full-window layout: combined tracking view on the left, one large tile per Kinect on the right. */
+#kviews {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 8px;
+  padding: 8px;
+  height: 100vh;
+}
+
+.kworld {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.kworld canvas {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+}
+
+/* stats float over the bottom-left of the world view */
+.kworld #stats {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  max-width: calc(100% - 24px);
+  max-height: 45%;
+  overflow: auto;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: rgba(7, 9, 11, 0.78);
+}
+
+#kcams {
+  display: grid;
+  grid-auto-rows: minmax(0, 1fr);
+  gap: 8px;
+  min-height: 0;
+}
+
+.kcam {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.kcam h2 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.kcam .kfeeds {
+  margin-left: auto;
+  display: flex;
+  gap: 2px;
+}
+
+.kcam .kfeeds button {
+  font: inherit;
+  font-size: 10px;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  padding: 1px 7px;
+  cursor: pointer;
+}
+
+.kcam .kfeeds button.on {
+  color: var(--text);
+  background: var(--line);
+}
+
+/* the feed keeps its aspect ratio inside whatever space the tile has */
+.kcam canvas {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  object-fit: contain;
+}
+
+.kcam.off canvas {
+  opacity: 0.25;
+}
+
+.kcam canvas.probeable {
+  cursor: crosshair;
+}
+
+@media (max-width: 1000px) {
+  #kviews {
+    grid-template-columns: 1fr;
+    grid-template-rows: 60vh auto;
+    height: auto;
+  }
+  #kcams {
+    grid-auto-rows: 50vh;
+  }
+}

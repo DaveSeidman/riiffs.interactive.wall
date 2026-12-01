@@ -102,6 +102,42 @@ void main(){
  color+=vec3(.15,.17,.5)*rim*(.15+diffuse*.55);
  gl_FragColor=vec4(color,1.);
 }`;
+const moonVertex = `
+varying vec3 vNormal,vView;
+varying vec2 vMoonUv;
+void main(){
+ vNormal=normalize(normalMatrix*normal);
+ vMoonUv=uv;
+ vec4 mv=modelViewMatrix*vec4(position,1.);
+ vView=-mv.xyz;
+ gl_Position=projectionMatrix*mv;
+}`;
+const moonFragment = `
+uniform float uSunOffset;
+uniform sampler2D uMoonHeight;
+varying vec3 vNormal,vView;
+varying vec2 vMoonUv;
+void main(){
+ vec3 sphereNormal=normalize(vNormal);
+ vec3 view=normalize(vView);
+ vec3 dx=dFdx(sphereNormal),dy=dFdy(sphereNormal);
+ vec3 tx=cross(dy,sphereNormal),ty=cross(sphereNormal,dx);
+ float det=dot(dx,tx);
+ float height=texture2D(uMoonHeight,vMoonUv).r;
+ vec3 relief=(dFdx(height)*tx+dFdy(height)*ty)*sign(det)*.085/max(abs(det),1.e-8);
+ relief*=min(1.,.48/max(length(relief),.0001));
+ float edgeFacing=max(0.,dot(sphereNormal,view));
+ vec3 normal=normalize(sphereNormal-relief*smoothstep(.02,.25,edgeFacing));
+ float facing=mix(edgeFacing,max(0.,dot(normal,view)),.38);
+ float rim=pow(1.-facing,4.);
+ vec3 key=normalize(vec3(uSunOffset,.72,.10));
+ float litSide=smoothstep(-.35,.65,dot(normal,key));
+ vec3 cool=vec3(.20,.30,.65);
+ vec3 warm=vec3(.66,.37,.57);
+ float warmSide=.45+.30*normal.x*uSunOffset;
+ vec3 color=mix(cool,warm,warmSide)*(rim*(.10+.85*litSide)+.035*litSide);
+ gl_FragColor=vec4(color,1.);
+}`;
 const eclipseFragment = `
 uniform float time;
 uniform vec2 uWall,uSun,uMoon;
@@ -147,16 +183,19 @@ void main(){
  if(alpha<.001)discard;
  gl_FragColor=vec4(color/max(alpha,.001),alpha);
 }`;
-export function Eclipse({ engine }) {
+function EclipseBodies({ engine }) {
   const corona=useRef(),sun=useRef(),moon=useRef();
+  const moonHeight=useLoader(THREE.TextureLoader,`${import.meta.env.BASE_URL}textures/moon-height.jpg`);
   const motion=useMemo(()=>new EclipseMotion(),[]);
   const uniforms=useMemo(()=>({time:{value:0},uWall:{value:new THREE.Vector2()},
     uSun:{value:new THREE.Vector2()},uMoon:{value:new THREE.Vector2()},uRadius:{value:1}}),[]);
   const planetGeometry=useMemo(()=>lavaPlanetGeometry(),[]);
   useEffect(()=>()=>planetGeometry.dispose(),[planetGeometry]);
   const planetUniforms=useMemo(()=>({time:{value:0}}),[]);
+  const moonUniforms=useMemo(()=>({uSunOffset:{value:0},uMoonHeight:{value:moonHeight}}),[moonHeight]);
   useFrame((_,dt)=>{
-    const m=motion.update(engine.people,engine.wall,dt,engine.paused);
+    const framing=engine.source==='kinect' ? engine.kinectOutputFraming : null;
+    const m=motion.update(engine.people,engine.wall,dt,engine.paused,framing);
     const radius=engine.wall.height*ECLIPSE_RADIUS_FRACTION;
     const liveUniforms=corona.current.material.uniforms;
     liveUniforms.time.value=m.time;
@@ -175,6 +214,7 @@ export function Eclipse({ engine }) {
     sun.current.rotation.set(.23,spin*.32,.38,'ZXY');
     moon.current.rotation.set(spin*.017,spin*.023,0);
     sun.current.material.uniforms.time.value=m.time;
+    moon.current.material.uniforms.uSunOffset.value=Math.tanh((m.sun.x-m.moon.x)/(radius*2));
     sun.current.userData.eclipse={controlled:m.controlled,alignment:m.alignment};
   });
   return <group name="PoseControlledEclipse">
@@ -184,7 +224,8 @@ export function Eclipse({ engine }) {
     </mesh>
     <mesh ref={moon} name="EclipseSilhouette">
       <sphereGeometry args={[1,96,64]}/>
-      <meshBasicMaterial color="#000000" toneMapped={false}/>
+      <shaderMaterial vertexShader={moonVertex} fragmentShader={moonFragment}
+        uniforms={moonUniforms} toneMapped={false}/>
     </mesh>
     <mesh ref={corona} position={[0,0,-.5]} name="EclipseCorona">
       <planeGeometry args={[1,1]}/>
@@ -192,6 +233,9 @@ export function Eclipse({ engine }) {
         uniforms={uniforms} transparent depthWrite={false} toneMapped={false}/>
     </mesh>
   </group>;
+}
+export function Eclipse({ engine }) {
+  return <Suspense fallback={null}><EclipseBodies engine={engine}/></Suspense>;
 }
 export function BlushObjects({ engine }) {
   const { camera } = useThree();

@@ -164,23 +164,14 @@ button:disabled {
 }
 .experience-modes {
   display: flex;
-  padding: 3px;
-  gap: 3px;
+  align-items: center;
+  padding: 4px 10px;
+  gap: 8px;
   border: 1px solid #33303f;
   border-radius: 6px;
-}
-.experience-modes button {
-  padding: 7px 14px;
-  border-radius: 3px;
-  color: #96909f;
-  font-size: 12px;
-}
-.experience-modes button.selected {
   background: #33283e;
   color: #f4d7ef;
-}
-.experience-modes button:hover {
-  color: #fff;
+  font-size: 11px;
 }
 .blush-swatches {
   display: flex;
@@ -1119,6 +1110,17 @@ input[type="range"]::-webkit-slider-thumb {
   max-width: 90vw;
   z-index: 10;
 }
+.kinect-skeleton-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 2;
+  pointer-events: none;
+}
+.skeleton-toast {
+  pointer-events: none;
+}
 .exit-presentation {
   display: none;
 }
@@ -1169,6 +1171,12 @@ input[type="range"]::-webkit-slider-thumb {
   font-size: 10px;
   opacity: 0;
   transition: opacity 0.2s;
+}
+.presentation .output-skeletons {
+  top: 64px;
+}
+.presentation .output-mode {
+  top: 108px;
 }
 .presentation .exit-presentation:hover,
 .presentation .exit-presentation:focus-visible {
@@ -1529,8 +1537,6 @@ h1 { font-size: 25px; margin: 0; }
 
 .presentation .stage { max-height: 100vh; }
 
-.panel-toolbar .experience-modes { padding: 2px; }
-.panel-toolbar .experience-modes button { padding: 4px 10px; font-size: 11px; }
 @media (max-width: 480px) {
   .panel-toolbar .toolbar-dim, .panel-toolbar .toolbar-separator { display: none; }
 }

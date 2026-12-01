@@ -23,7 +23,7 @@ Open the printed URL. **No camera permission or inference is required to start.*
 shaders, MediaPipe runtime, and pose models are local assets. After installing dependencies,
 normal operation works offline. `npm run calib` needs the network to download factory data.
 
-The verified OBS/NDI route and saved scene collection are in [etc/broadcast](etc/broadcast/README.md). The [Kinect v2 assessment](etc/broadcast/KINECT-V2.md) describes an alternative tracking source.
+The verified OBS/NDI route and saved scene collection are in [etc/broadcast](etc/broadcast/README.md). [Kinect v2 setup](etc/broadcast/KINECT-V2.md) covers the infrared and depth input and how to use it with the wall.
 
 ## Experiences
 

@@ -1,4 +1,3 @@
-export const MODE_INTERVAL = 120;
 export const TRANSITION_DURATION = 2.6;
 export const SWITCH_TIME = 1.05;
 

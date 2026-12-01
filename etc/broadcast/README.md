@@ -31,3 +31,31 @@ The successful capture was received locally as 3840 × 1080 UYVY at 30 fps, and 
 During setup OBS crashed in Qt accessibility while closing an import dialog, and another report involved embedded Chromium. The working scene uses native window capture. NDI Scan Converter was running but OBS PGM was the verified sender.
 
 A restart of the dev server may reload the tracker and require reconnecting cameras. A persisted OBS startup collection may differ from the active scene, so explicitly choose Lunar Wall Output after launching.
+
+## Prerecorded wall loops
+
+The three prerecorded profiles are `column` (3612 × 1080), `small-a`, and
+`small-b` (both 1920 × 1080). Open `/?render=column&mode=pulse` for the
+clean render view, substituting another profile or `mode=blush` as needed.
+These views stay in the selected mode, run choreographed simulated visitors,
+and reserve the upper right for a later logo overlay. Frame the full 16:9
+output on the smaller walls and apply the wall masks in WATCHOUT.
+
+With Vite running on port 8081, start an isolated Chrome session with remote
+debugging on port 9408:
+
+```sh
+profile=$(mktemp -d /tmp/lunar-render-chrome.XXXXXX)
+open -na '/Applications/Google Chrome.app' --args --headless \
+  --user-data-dir="$profile" --remote-debugging-port=9408 \
+  --disable-background-timer-throttling --disable-renderer-backgrounding \
+  --no-first-run about:blank
+node scripts/render-wall-loops.mjs
+```
+
+The script requires Node.js with WebSocket support, FFmpeg with libx264, and
+FFprobe. It records one tab at a time and writes six silent H.264 MP4 files
+to `renders/` at 30 fps and 120 seconds each. The last two seconds of each
+file dissolve into its own opening. Use the Pulse files on repeat, then cue
+the matching Blush files as a separate set. To regenerate specific files, pass
+their job names, for example `node scripts/render-wall-loops.mjs column-pulse`.

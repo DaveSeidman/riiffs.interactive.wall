@@ -6,3 +6,9 @@ node_modules/
 .playwright-mcp/
 
 .DS_Store
+.env.local
+*.blend1
+
+/renders/
+/vendor/libfreenect2/
+/native/build/
