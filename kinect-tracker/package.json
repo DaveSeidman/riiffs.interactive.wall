@@ -1,0 +1,30 @@
+{
+  "name": "zed-testing",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "copy-wasm": "mkdir -p public/mediapipe-wasm && cp node_modules/@mediapipe/tasks-vision/wasm/* public/mediapipe-wasm/ && mkdir -p public/models && cp ../public/models/pose_landmarker_*.task public/models/",
+    "predev": "npm run copy-wasm --silent",
+    "prebuild": "npm run copy-wasm --silent",
+    "kinect": "node scripts/kinect-server.mjs",
+    "kinect:build": "make -C native",
+    "kinect:setup": "bash scripts/setup-kinect.sh",
+    "kinect:ndi": "node scripts/kinect-ndi.mjs"
+  },
+  "devDependencies": {
+    "@napi-rs/canvas": "^1.2.1",
+    "koffi": "^3.4.0",
+    "vite": "^8.3.8",
+    "ws": "^8.23.0"
+  },
+  "dependencies": {
+    "@mediapipe/tasks-vision": "^1.2.3",
+    "leva": "^0.10.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  }
+}

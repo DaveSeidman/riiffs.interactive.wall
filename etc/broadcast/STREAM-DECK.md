@@ -19,7 +19,7 @@ LUNAR_CUE_HOST=192.168.1.118
 | Pulse | `http://192.168.1.118:8781/cue/pulse` |
 | Blush | `http://192.168.1.118:8781/cue/blush` |
 
-5. Press each physical button and watch the wall transition. A `202` response acknowledges the cue. The wall stays in its current mode until another cue or an operator presses **M** in the focused wall view. In OBS, focus the browser source via **Interact** before pressing **M**. The last network cue is replayed to newly connected wall views until the wall server restarts.
+5. Press each physical button and watch the wall transition. A `202` response acknowledges the cue. The wall stays in its current mode until another cue or an operator presses **M** in the focused wall view. In OBS, focus the browser source via **Interact** before pressing **M**. The wall Mac saves the last mode and skeleton visibility in `.lunar-wall-settings.local.json` and restores them after a restart.
 
 ## Check the network from Windows
 

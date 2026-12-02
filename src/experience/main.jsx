@@ -38,7 +38,7 @@ import { BLUSH_DEFAULTS } from "./Blush.jsx";
 import KinectSkeletonOverlay from "../kinect/KinectSkeletonOverlay.jsx";
 import { connectKinectPoseFeed } from "../kinect/pose-feed.js";
 import { kinectOutputFraming } from "../kinect/render-poses.js";
-import { WALL_RENDERS } from "./wall-render.js";
+import { wallRenderProfile } from "./wall-render.js";
 import "./style.css";
 
 const DEFAULT_SETTINGS = {
@@ -362,25 +362,6 @@ function App() {
       : "pulse",
   );
   const modeRequest = useRef(null);
-  const switchMode = useCallback(() => {
-    modeRequest.current = mode === "pulse" ? "blush" : "pulse";
-  }, [mode]);
-  useEffect(() => {
-    const hot = import.meta.hot;
-    if (!hot) return;
-    const receive = mode => {
-      if (mode !== "pulse" && mode !== "blush") return;
-      modeRequest.current = mode;
-    };
-    const sync = () => hot.send("lunar:mode-cue:get");
-    hot.on("lunar:mode-cue", receive);
-    hot.on("vite:ws:connect", sync);
-    sync();
-    return () => {
-      hot.off("lunar:mode-cue", receive);
-      hot.off("vite:ws:connect", sync);
-    };
-  }, []);
   const commitMode = useCallback((id) => {
     setMode(id);
     const url = new URL(location.href);
@@ -405,6 +386,23 @@ function App() {
     [source, setSource] = useState(initialSource),
     [tab, setTab] = useState("scene"),
     [preset, setPreset] = useState("Gravitational");
+  const liveWall = source === "kinect" || source === "live";
+  useEffect(() => {
+    const hot = import.meta.hot;
+    if (!hot || !liveWall) return;
+    const receive = mode => {
+      if (mode !== "pulse" && mode !== "blush") return;
+      modeRequest.current = mode;
+    };
+    const sync = () => hot.send("lunar:mode-cue:get");
+    hot.on("lunar:mode-cue", receive);
+    hot.on("vite:ws:connect", sync);
+    sync();
+    return () => {
+      hot.off("lunar:mode-cue", receive);
+      hot.off("vite:ws:connect", sync);
+    };
+  }, [liveWall]);
   const [ready, setReady] = useState(false),
     [ui, setUi] = useState(0),
     [error, setError] = useState(""),
@@ -521,6 +519,11 @@ function App() {
       hot.off("vite:ws:connect", sync);
     };
   }, [applySkeletonVisibility, source]);
+  const switchMode = useCallback(() => {
+    const next = mode === "pulse" ? "blush" : "pulse";
+    modeRequest.current = next;
+    if (liveWall) import.meta.hot?.send("lunar:mode-cue:set", next);
+  }, [mode, liveWall]);
   useEffect(() => {
     const key = (e) => {
       if (
@@ -1276,21 +1279,28 @@ function App() {
     </div>
   );
 }
-function WallRender({ profile, mode }) {
+function WallRender({ profile, mode, offlineRender }) {
   const engine = useMemo(() => {
     const experience = new ExperienceEngine();
     experience.wall.width = experience.wall.height * profile.width / profile.height;
     return experience;
   }, [profile]);
+  const settings = useMemo(() => ({
+    ...DEFAULT_SETTINGS,
+    particles: Math.round(DEFAULT_SETTINGS.particles * Math.max(1, profile.width / 3840)),
+  }), [profile]);
   return (
     <div style={{ position: "fixed", left: 0, top: 0, width: profile.width, height: profile.height }}>
-      <Starfield engine={engine} settings={DEFAULT_SETTINGS} mode={mode} wallRender={profile} />
+      <Starfield engine={engine} settings={settings} mode={mode} wallRender={profile} offlineRender={offlineRender} />
     </div>
   );
 }
 const params = new URLSearchParams(location.search);
-const profileId = params.get("render");
-const profile = Object.hasOwn(WALL_RENDERS, profileId) ? WALL_RENDERS[profileId] : null;
+const renderMode = params.get("mode") === "blush" ? "blush" : "pulse";
+const profile = wallRenderProfile(params.get("render"), renderMode, {
+  layoutGuides: params.has("layoutGuides"),
+  alignmentGuides: params.has("alignmentGuides"),
+});
 createRoot(document.getElementById("root")).render(profile
-  ? <WallRender profile={profile} mode={params.get("mode") === "blush" ? "blush" : "pulse"} />
+  ? <WallRender profile={profile} mode={renderMode} offlineRender={params.has("capture")} />
   : <App />);

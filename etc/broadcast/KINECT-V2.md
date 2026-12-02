@@ -4,6 +4,38 @@ Lunar supports the libfreenect2 tracker from `zed-testing`. It runs MediaPipe on
 infrared or color, converts detected joints to 3D from Kinect depth, and aligns
 and fuses the sensors. In the studio, select **Kinect v2** to open its setup panel.
 
+## Set up the tracker on a new Mac
+
+Clone the `kinect-tracking` branch and use Node.js 24 and Homebrew. In the
+repository root, run `npm ci` and `npm run dev` for the wall on port 8081.
+The companion tracker under `kinect-tracker/` is the same tracker used by
+the Kinect Testing and Kinect Output pages on port 5190.
+
+In a separate terminal, build and start the tracker from the repository root.
+
+```sh
+cd kinect-tracker
+npm ci
+npm run kinect:setup
+native/build/kinect-bridge --list
+npm run kinect -- --serial YOUR_CAMERA_SERIAL --port 8767
+```
+
+Run `npm run dev` from `kinect-tracker/` in another terminal. Open
+[Kinect Testing](http://localhost:5190/kinect.html) in Chrome and keep it
+running. Use [Kinect Output](http://localhost:5190/kinect-output.html) to verify
+the fused skeletons. For additional cameras, start one relay per camera on
+ports 8765 and 8766 and keep each camera on its previous port when possible.
+
+To carry over the existing calibration, copy `public/kinect-settings.json`
+from the old tracker into `kinect-tracker/public/` before opening the page.
+Copy `public/kinect-output.json` there too if the old tracker has a saved
+output framing file. For existing wall cues and skeleton visibility, copy
+`.env.local` and `.lunar-wall-settings.local.json` privately into the repository
+root. Update the cue bind address and Stream Deck URLs for the new Mac.
+
+## Open the wall output
+
 If the existing tracker is already running with its pose feed on port 8770,
 use it directly so its current camera alignment stays in effect:
 

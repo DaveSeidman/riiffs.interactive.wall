@@ -28,7 +28,7 @@ const DYE_WIDTH = 2048,
 const DUST_SIZE = 128;
 
 class FluidField {
-  constructor(renderer) {
+  constructor(renderer, aspect = SIM_WIDTH / SIM_HEIGHT) {
     if (!renderer.extensions.has("EXT_color_buffer_float"))
       throw new Error("Blush requires floating-point WebGL2 render targets.");
     this.renderer = renderer;
@@ -66,32 +66,37 @@ class FluidField {
         [this.read, this.write] = [this.write, this.read];
       },
     });
-    this.velocity = pair(SIM_WIDTH, SIM_HEIGHT);
-    this.pressure = pair(SIM_WIDTH, SIM_HEIGHT);
-    this.dye = pair(DYE_WIDTH, DYE_HEIGHT, inkType);
+    const wide = aspect > SIM_WIDTH / SIM_HEIGHT;
+    const simHeight = wide ? 160 : SIM_HEIGHT;
+    const dyeHeight = wide ? 432 : DYE_HEIGHT;
+    const simWidth = Math.round(simHeight * aspect);
+    const dyeWidth = wide ? Math.round(dyeHeight * aspect) : DYE_WIDTH;
+    this.velocity = pair(simWidth, simHeight);
+    this.pressure = pair(simWidth, simHeight);
+    this.dye = pair(dyeWidth, dyeHeight, inkType);
     // Particle positions need full precision even when float linear filtering is absent.
     this.dust = pair(DUST_SIZE, DUST_SIZE, THREE.FloatType);
     for (const rt of [this.dust.read, this.dust.write]) {
       rt.texture.minFilter = THREE.NearestFilter;
       rt.texture.magFilter = THREE.NearestFilter;
     }
-    this.forward = target(DYE_WIDTH, DYE_HEIGHT, inkType);
-    this.backward = target(DYE_WIDTH, DYE_HEIGHT, inkType);
-    this.seed = target(DYE_WIDTH, DYE_HEIGHT, inkType);
-    this.curl = target(SIM_WIDTH, SIM_HEIGHT);
-    this.divergence = target(SIM_WIDTH, SIM_HEIGHT);
+    this.forward = target(dyeWidth, dyeHeight, inkType);
+    this.backward = target(dyeWidth, dyeHeight, inkType);
+    this.seed = target(dyeWidth, dyeHeight, inkType);
+    this.curl = target(simWidth, simHeight);
+    this.divergence = target(simWidth, simHeight);
     this.uniforms = {
       uSource: { value: null },
       uVelocity: { value: null },
       uPressure: { value: null },
       uDivergence: { value: this.divergence.texture },
       uCurl: { value: this.curl.texture },
-      uTexel: { value: new THREE.Vector2(1 / SIM_WIDTH, 1 / SIM_HEIGHT) },
-      uDyeTexel: { value: new THREE.Vector2(1 / DYE_WIDTH, 1 / DYE_HEIGHT) },
+      uTexel: { value: new THREE.Vector2(1 / simWidth, 1 / simHeight) },
+      uDyeTexel: { value: new THREE.Vector2(1 / dyeWidth, 1 / dyeHeight) },
+      uAspect: { value: aspect },
       uDt: { value: 0 },
       uDrag: { value: 0 },
       uVorticity: { value: 22 },
-      uTransitionTwist: { value: 0 },
       uForward: { value: this.forward.texture },
       uBackward: { value: this.backward.texture },
       uSeed: { value: this.seed.texture },
@@ -211,7 +216,6 @@ class FluidField {
         u.uRadius.value = settings.fluidRadius / engine.wall.height;
         u.uForce.value = settings.fluidForce;
         u.uVorticity.value = settings.fluidCurl;
-        u.uTransitionTwist.value=engine.transitionTwist??0;
         if (impulses.length) {
           u.uCount.value = impulses.length;
           impulses.forEach((p, i) => {
@@ -223,7 +227,7 @@ class FluidField {
           this.velocity.swap();
         }
         // Bounded substeps keep a stalled tab from exploding the fluid on return.
-        const elapsed = Math.min(Math.max(0, dt), 1 / 30);
+        const elapsed = Math.min(Math.max(0, dt), 1 / 30) * .82;
         const steps = Math.max(1, Math.ceil(elapsed * 60));
         for (let i = 0; i < steps; i++)
           this.step(elapsed / steps, settings.fluidDrag);
@@ -263,10 +267,6 @@ class FluidField {
     u.uPressure.value = this.pressure.read.texture;
     this.draw("project", this.velocity.write);
     this.velocity.swap();
-    if(u.uTransitionTwist.value>0){
-      u.uVelocity.value=this.velocity.read.texture;
-      this.draw("transitionTwist",this.velocity.write);this.velocity.swap();
-    }
     u.uVelocity.value = this.velocity.read.texture;
     u.uSource.value = this.dye.read.texture;
     u.uDrag.value = 0; // Ink does not fade to black or settle under gravity.
@@ -299,9 +299,9 @@ class FluidField {
   }
 }
 
-export default function Blush({ engine, settings }) {
+export default function Blush({ engine, settings, renderAspect, wide }) {
   const { gl } = useThree();
-  const field = useMemo(() => new FluidField(gl), [gl]);
+  const field = useMemo(() => new FluidField(gl, renderAspect), [gl, renderAspect]);
   useEffect(() => {
     if (import.meta.env.DEV && window.__LUNAR__) window.__LUNAR__.fluid = field;
     return () => {
@@ -319,7 +319,7 @@ export default function Blush({ engine, settings }) {
         frustumCulled={false}
         renderOrder={-1}
       />
-      <BlushPetals engine={engine} />
+      <BlushPetals engine={engine} wide={wide} />
       <points
         geometry={field.dustGeometry}
         material={field.dustMaterial}

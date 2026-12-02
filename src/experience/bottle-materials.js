@@ -1,7 +1,42 @@
-import { DoubleSide } from "three";
+import { Box3, DoubleSide } from "three";
+
+const neckSeat = object => /neck.?seat/i.test(object.name);
 
 /** Keep pigmented interiors in the opaque pass, ahead of their refractive glass shells. */
 export function prepareBottleMaterials(root) {
+  const shells = [], labels = [], seats = [];
+  root.traverse(object => {
+    if (!object.isMesh) return;
+    if (object.userData.role === "label") labels.push(object);
+    if (object.userData.role === "glass") (neckSeat(object) ? seats : shells).push(object);
+  });
+  if (shells.length === 2) {
+    const [lower, upper] = shells.map(object => new Box3().setFromObject(object))
+      .sort((a, b) => a.min.y - b.min.y);
+    for (const label of labels) {
+      // Keep the ink on the front of the outer shell and out of transmission captures.
+      label.position.z = Math.max(label.position.z, lower.max.z + .009);
+      for (const material of [label.material].flat()) {
+        material.transparent = true;
+        material.depthWrite = false;
+      }
+    }
+    const gap = upper.min.y - lower.max.y;
+    if (gap > 0) for (const seat of seats) {
+      const bounds = new Box3().setFromObject(seat);
+      seat.scale.y *= gap * .96 / (bounds.max.y - bounds.min.y);
+      seat.position.y = (upper.min.y + lower.max.y) / 2;
+      // The narrow seam sits between two refractive shells. Give it one simple
+      // glass highlight to avoid sampling the same seam through multiple passes.
+      const material = seat.material;
+      material.transmission = 0;
+      material.transparent = true;
+      material.opacity = .48;
+      material.roughness = .25;
+      material.clearcoat = .35;
+      material.depthWrite = false;
+    }
+  }
   const replacements = new Map();
   const solidFill = (material) => {
     if (!(material?.transmission > 0)) return material;
@@ -115,20 +150,9 @@ export function prepareBlushBottleMaterials(root) {
   root.traverse(object => {
     if (!object.isMesh) return;
     const role = object.userData.role;
-    if (role === 'label') {
-      // The lettering is printed on the front of the glass and faces +Z
-      // in bottle space. Keep it in front of the shell's depth surface.
-      object.position.z += .012;
-    }
     for (const material of [object.material].flat()) {
       if (!material || prepared.has(material)) continue;
-      if (role === 'label') {
-        // Draw after the transmissive shell. An opaque label is captured by
-        // refraction and then shows up again as external lettering.
-        material.transparent = true;
-        material.depthWrite = false;
-        prepared.add(material);
-      } else if (role === 'glass' && material.isMeshPhysicalMaterial) {
+      if (role === 'glass' && !neckSeat(object) && material.isMeshPhysicalMaterial) {
         object.geometry.computeBoundingBox();
         const { min, max } = object.geometry.boundingBox;
         // Three scales this local ray length by the bottle's world transform.

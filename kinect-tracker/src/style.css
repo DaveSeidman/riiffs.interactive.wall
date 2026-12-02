@@ -1,0 +1,168 @@
+:root {
+  --bg: #07090b;
+  --panel: #10141a;
+  --line: #1f2730;
+  --text: #d6dde4;
+  --muted: #7d8a97;
+  --aux-w: clamp(260px, 26vw, 460px);
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font: 13px/1.4 system-ui, -apple-system, sans-serif;
+}
+
+#app {
+  height: 100vh;
+}
+
+#views {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--aux-w);
+  gap: 8px;
+  padding: 8px;
+  height: 100%;
+}
+
+#aux {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px;
+  min-width: 0;
+}
+
+.panel h2 {
+  margin: 0 0 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.panel h2 span {
+  color: var(--muted);
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: 0;
+  margin-left: 6px;
+}
+
+video,
+canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: #000;
+  border-radius: 3px;
+}
+
+/* Pose views: one per camera, stacked; each as large as fits at 16:9 */
+#poseGrid {
+  display: grid;
+  grid-auto-rows: minmax(0, 1fr);
+  gap: 8px;
+  min-height: 0;
+  height: 100%;
+}
+
+#poseGrid[data-count="3"],
+#poseGrid[data-count="4"] {
+  grid-template-columns: 1fr 1fr;
+}
+
+.pose-panel {
+  container-type: size;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.stack {
+  position: relative;
+  width: min(100cqw, calc((100cqh - 22px) * 16 / 9));
+  margin: auto;
+}
+
+.stack canvas.overlay {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  background: transparent;
+}
+
+#feeds {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.feed-panel canvas.depth {
+  margin-top: 4px;
+}
+
+#stats {
+  margin: 0;
+  font: 11px/1.5 ui-monospace, Menlo, monospace;
+  white-space: pre;
+  overflow-x: auto;
+}
+
+#status {
+  position: fixed;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  padding: 8px 14px;
+  border-radius: 6px;
+  max-width: 80vw;
+  display: none;
+  z-index: 10;
+}
+
+#status.info,
+#status.error {
+  display: block;
+}
+
+#status.info {
+  background: #12324a;
+}
+
+#status.error {
+  background: #4a1515;
+}
+
+@media (max-width: 1000px) {
+  #app,
+  #views {
+    grid-template-columns: 1fr;
+    height: auto;
+  }
+  #poseGrid {
+    height: auto;
+  }
+  .pose-panel {
+    container-type: inline-size;
+  }
+  .stack {
+    width: 100%;
+  }
+}

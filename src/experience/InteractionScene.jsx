@@ -194,7 +194,7 @@ function labelTexture(name, index) {
   return texture;
 }
 
-export function ProductBottle({ engine, index, modelIndex=index, name, color, reflectionMap }) {
+export function ProductBottle({ engine, index, modelIndex=index, name, color, reflectionMap, showcase=0 }) {
   const group = useRef(),
     cap = useRef();
   const motion=useRef(null);
@@ -295,14 +295,18 @@ export function ProductBottle({ engine, index, modelIndex=index, name, color, re
     const state=motion.current;
     for(const axis of ['x','y','z'])smoothMotion(state,axis,b[axis],dt,8);
     const ritual = ["arrive", "settle", "spritz"].includes(b.phase);
-    const flight = ["retreat", "hidden", "emerge"].includes(b.phase);
+    const flight = !showcase && ["retreat", "hidden", "emerge"].includes(b.phase);
     if (modelIndex === 1) smoothMotion(state, "perspective", flight ? 0 : 1, dt, 8);
     const framing = modelIndex === 1
       ? blushBottleFraming(state.x, state.z, engine.wall.width, state.perspective)
       : null;
     const positionScale = framing?.positionScale ?? 1;
     const position = group.current.position;
-    position.set(state.x * positionScale, state.y * positionScale, framing?.z ?? state.z);
+    if (showcase) {
+      screenToWorld({ x: engine.wall.width * (showcase * (.29 + .028 * Math.sin(t * .22)) - .5), y: .09 + .055 * Math.sin(t * .38) }, 3, position);
+    } else {
+      position.set(state.x * positionScale, state.y * positionScale, framing?.z ?? state.z);
+    }
     const blushPitch = framing ? .19 + .10 * framing.closeness : 0;
     const viewerYaw = Math.atan2(-position.x, CAMERA_Z - position.z);
     const sway = Math.sin(t*.27+index);
@@ -316,7 +320,7 @@ export function ProductBottle({ engine, index, modelIndex=index, name, color, re
     }
     group.current.rotation.set(state.rx,state.ry,state.rz,framing ? "YXZ" : "XYZ");
     smoothMotion(state,'scale',b.scale,dt,6);
-    group.current.scale.setScalar((framing?.sizeScale ?? 1)*state.scale*.56*(.96+.08*THREE.MathUtils.clamp((state.z+4)/7,0,1)));
+    group.current.scale.setScalar(showcase ? 1.24 : (framing?.sizeScale ?? 1)*state.scale*.56*(.96+.08*THREE.MathUtils.clamp((state.z+4)/7,0,1)));
     if(cap.current){
       smoothMotion(state,'capY',.32+(ritual ? .13:0),dt,6);
       smoothMotion(state,'capZ',ritual?(index ? .18:-.18):0,dt,6);

@@ -4,23 +4,28 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { depthScale } from './scene-space.js';
 
-const PETAL_COUNT = 48;
+const PETAL_COUNT = 32;
 const VERTEX = `
   varying vec2 petalUv;
   varying vec3 petalNormal;
   varying float petalTranslucency;
+  varying float petalEdge;
+  uniform bool fadeAtWallEnds;
   void main() {
     petalUv = uv;
     float seed = fract(float(gl_InstanceID) * .618034);
     petalTranslucency = .15 * smoothstep(.30, .90, seed);
     petalNormal = normalize(mat3(instanceMatrix) * normal);
-    gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.);
+    mat4 clipFromPetal = projectionMatrix * modelViewMatrix * instanceMatrix;
+    petalEdge = fadeAtWallEnds ? 1. - smoothstep(.84, .94, abs(clipFromPetal[3].x / clipFromPetal[3].w)) : 1.;
+    gl_Position = clipFromPetal * vec4(position, 1.);
   }
 `;
 const FRAGMENT = `
   varying vec2 petalUv;
   varying vec3 petalNormal;
   varying float petalTranslucency;
+  varying float petalEdge;
   uniform sampler2D petalAlbedo;
   void main() {
     vec3 color = texture2D(petalAlbedo, petalUv).rgb;
@@ -39,11 +44,11 @@ const FRAGMENT = `
     vec2 fromCenter = (petalUv - vec2(.5, .52)) * vec2(2., 2.25);
     float thinCenter = 1. - smoothstep(.12, .87, length(fromCenter));
     float opacity = 1. - thinCenter * petalTranslucency;
-    gl_FragColor = vec4(color * (.67 + .42 * diffuse + backlight), opacity);
+    gl_FragColor = vec4(color * (.67 + .42 * diffuse + backlight), opacity * petalEdge);
   }
 `;
 
-function FallingPetals({ engine }) {
+function FallingPetals({ engine, wide }) {
   const gltf = useLoader(GLTFLoader, `${import.meta.env.BASE_URL}models/petals/rose-petals.glb`);
   const albedo = useLoader(THREE.TextureLoader, `${import.meta.env.BASE_URL}models/petals/rose-petal-albedo.png`);
   const field = useMemo(() => {
@@ -55,7 +60,7 @@ function FallingPetals({ engine }) {
     const material = new THREE.ShaderMaterial({
       vertexShader: VERTEX,
       fragmentShader: FRAGMENT,
-      uniforms: { petalAlbedo: { value: albedo } },
+      uniforms: { petalAlbedo: { value: albedo }, fadeAtWallEnds: { value: wide } },
       side: THREE.DoubleSide,
       transparent: true,
       depthWrite: false,
@@ -77,7 +82,7 @@ function FallingPetals({ engine }) {
       return mesh;
     });
     const petals = Array.from({ length: batches.length ? PETAL_COUNT : 0 }, () => ({
-      x: Math.random() - .5,
+      x: (Math.random() - .5) * (wide ? .96 : 1),
       y: Math.random() - .5,
       z: -16 + 22 * Math.random(),
       size: .10 + .22 * Math.random() ** 1.5,
@@ -88,7 +93,7 @@ function FallingPetals({ engine }) {
       vx: 0,
     }));
     return { batches, petals, material, dummy: new THREE.Object3D(), time: 0 };
-  }, [gltf, albedo]);
+  }, [gltf, albedo, wide]);
 
   useEffect(() => () => {
     field.batches.forEach(mesh => mesh.dispose());
@@ -96,11 +101,12 @@ function FallingPetals({ engine }) {
   }, [field]);
 
   useFrame((_, delta) => {
-    const dt = engine.paused ? 0 : Math.min(delta, .05);
+    const dt = engine.paused ? 0 : Math.min(delta, .05) * .78;
     field.time += dt;
     const t = field.time;
     const { width, height } = engine.wall;
     const { dummy, batches } = field;
+    const end = wide ? .48 : .67;
     field.petals.forEach((petal, i) => {
       const flutter = t * petal.flutter + petal.phase;
       const gust = .031 + .047 * Math.sin(t * .36 + petal.y * 2.7 + petal.z * .09);
@@ -110,8 +116,8 @@ function FallingPetals({ engine }) {
       petal.y -= petal.fall * (1 + .31 * Math.cos(flutter)) * dt;
       // Recycle outside the frame so a falling petal never jumps in view.
       if (petal.y < -.72) petal.y += 1.44;
-      if (petal.x > .67) petal.x -= 1.34;
-      if (petal.x < -.67) petal.x += 1.34;
+      if (petal.x > end) petal.x -= 2 * end;
+      if (petal.x < -end) petal.x += 2 * end;
 
       const z = petal.z + .28 * Math.sin(flutter * .61);
       const depth = depthScale(z);

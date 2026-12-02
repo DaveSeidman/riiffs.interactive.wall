@@ -10,8 +10,22 @@ import {blushBottleFraming,CAMERA_Z,depthScale,screenToWorld} from './scene-spac
 import {bodyWallDistance,projectJoint} from './body.js';
 import {smoothMotion} from './smooth-motion.js';
 import {applyBlushReflections,createBlushReflections} from './blush-reflections.js';
+import {wideWallBottle} from './wall-render.js';
 
-function Hero({engine,mode,reflectionMap,extra=0}){
+function fadeHero(model,opacity){
+ model.traverse(o=>{if(o.isMesh)for(const mat of [o.material].flat()){
+  mat.opacity=mat.userData.heroOpacity*opacity;
+  if(mat.userData.heroCapture){
+   // Alpha hashing fades the core while keeping it visible in the opaque refraction pass.
+   const fading=opacity<.999;
+   if(mat.alphaHash!==fading){mat.alphaHash=fading;mat.needsUpdate=true;}
+  }else{
+   mat.depthWrite=mat.userData.heroDepthWrite&&opacity>.99;
+  }
+ }});
+}
+
+function Hero({engine,mode,reflectionMap,extra=0,plate}){
  const {scene}=useThree(),root=useRef(),pose=useRef(),title=useRef();
  const floor=useMemo(()=>new ProductFloor(),[]);
  const gltf=useLoader(GLTFLoader,`${import.meta.env.BASE_URL}models/products/product-0${mode==='pulse'?1:2}.glb`);
@@ -34,13 +48,13 @@ function Hero({engine,mode,reflectionMap,extra=0}){
   if(reflectionMap)applyBlushReflections(model,reflectionMap);
  },[model,reflectionMap]);
  const label=useMemo(()=>{
-  if(extra)return null;
+  if(extra||plate)return null;
   const canvas=document.createElement('canvas');canvas.width=1024;canvas.height=180;
   const ctx=canvas.getContext('2d');ctx.fillStyle='#ffffff';ctx.textAlign='center';
   ctx.font='500 54px Arial';ctx.fillText(`LUNAR ${mode.toUpperCase()}`,512,77);
   ctx.font='23px Arial';ctx.fillText('EXTRAIT DE PARFUM',512,131);
   const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;return texture;
- },[mode,extra]);
+ },[mode,extra,plate]);
  useEffect(()=>()=>{label?.dispose();model.traverse(o=>{if(o.isMesh)for(const m of [o.material].flat())m.dispose();});},[label,model]);
  const state=useMemo(()=>new QuietBranding({
   hw:extra ? .34 : .54,
@@ -53,6 +67,20 @@ function Hero({engine,mode,reflectionMap,extra=0}){
  }),[extra,mode]);
  const temp=useMemo(()=>({p:new THREE.Vector3(),s:new THREE.Vector3(),age:0,hold:0,last:null,presence:extra?0:1,side:mode==="pulse"?1:-1}),[extra,mode]);
  useFrame((_,delta)=>{
+  if(plate){
+   const bottle=wideWallBottle(engine.skyTime,plate.wideLayout,mode);
+   root.current.visible=!!bottle?.opacity;
+   if(!bottle?.opacity)return;
+   const pixel=engine.wall.height/plate.height;
+   const position=root.current.position;
+   screenToWorld({x:(bottle.x-plate.width/2)*pixel,y:(plate.height/2-bottle.y)*pixel},3,position);
+   root.current.scale.setScalar(plate.height*.49*pixel*depthScale(3)/.88);
+   const viewerYaw=Math.atan2(-position.x,CAMERA_Z-position.z);
+   const pitch=mode==='blush' ? .16 : -.10;
+   pose.current.rotation.set(pitch,viewerYaw-.31+.24*Math.sin(bottle.age*.31),-.12+.065*Math.sin(bottle.age*.36),'YXZ');
+   fadeHero(model,bottle.opacity);
+   return;
+  }
   const dt=engine.paused?0:Math.min(delta,.05);temp.age+=dt;
   const closeGuests=extra ? engine.people.filter(person=>bodyWallDistance(person,engine.wall)<Math.min(2.2,engine.wall.far)).length : 0;
   if(extra)smoothMotion(temp,"presence",Number(closeGuests>extra),dt,4);
@@ -113,16 +141,7 @@ function Hero({engine,mode,reflectionMap,extra=0}){
    floor.apply(root.current,engine.wall.height);
    root.current.userData.slot={...m.slot,y:position.y/depthScale(position.z)};
   }
-  model.traverse(o=>{if(o.isMesh)for(const mat of [o.material].flat()){
-   mat.opacity=mat.userData.heroOpacity*opacity;
-   if(mat.userData.heroCapture){
-    // Alpha hashing fades the core while keeping it visible in the opaque refraction pass.
-    const fading=opacity<.999;
-    if(mat.alphaHash!==fading){mat.alphaHash=fading;mat.needsUpdate=true;}
-   }else{
-    mat.depthWrite=mat.userData.heroDepthWrite&&opacity>.99;
-   }
-  }});
+  fadeHero(model,opacity);
   if(title.current)title.current.material.opacity=opacity*.85;
  },-.25);
  return <group ref={root} name="HeroProduct" visible={false} userData={{productFloor:true}}>
@@ -132,7 +151,7 @@ function Hero({engine,mode,reflectionMap,extra=0}){
   </mesh>}
  </group>;
 }
-export default function ModeProducts({engine,mode}){
+export default function ModeProducts({engine,mode,showcase=0,plate}){
  const index=mode==='pulse'?0:1;
  const {gl}=useThree();
  const [reflectionMap,setReflectionMap]=useState(null);
@@ -142,11 +161,12 @@ export default function ModeProducts({engine,mode}){
   setReflectionMap(target.texture);
   return ()=>target.dispose();
  },[gl,mode]);
+ if(plate)return <Suspense fallback={null}><Hero engine={engine} mode={mode} plate={plate} reflectionMap={reflectionMap}/></Suspense>;
  return <>
-  <ProductBottle engine={engine} index={0} modelIndex={index} reflectionMap={reflectionMap} name={`Lunar ${mode==='pulse'?'Pulse':'Blush'}`} color={index?'#e879b4':'#8f7afa'}/>
-  <Suspense fallback={null}>
+  <ProductBottle engine={engine} index={0} modelIndex={index} reflectionMap={reflectionMap} showcase={showcase} name={`Lunar ${mode==='pulse'?'Pulse':'Blush'}`} color={index?'#e879b4':'#8f7afa'}/>
+  {!showcase && <Suspense fallback={null}>
    <Hero engine={engine} mode={mode} reflectionMap={reflectionMap}/>
    {mode==='blush' && [1,2].map(extra=><Hero key={extra} engine={engine} mode={mode} reflectionMap={reflectionMap} extra={extra}/>)}
-  </Suspense>
+  </Suspense>}
  </>;
 }

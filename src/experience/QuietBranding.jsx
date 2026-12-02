@@ -8,7 +8,7 @@ import {depthScale} from './scene-space.js';
 function Branding({engine,mode}){
  const {scene}=useThree(),root=useRef(),logo=useRef(),lunar=useRef();
  const image=useLoader(THREE.TextureLoader,`${import.meta.env.BASE_URL}branding/riiffs-logo.png`);
- const state=useMemo(()=>new QuietBranding({padding:.08,wait:.5,fadeIn:1.5,cooldown:0,centerVertical:true}),[]);
+ const state=useMemo(()=>new QuietBranding({hh:.34,padding:.08,wait:.5,fadeIn:1.5,cooldown:0,centerVertical:true}),[]);
  const temp=useMemo(()=>({p:new THREE.Vector3(),s:new THREE.Vector3(),obstacles:[],age:1}),[]);
  const wordmark=useLoader(THREE.TextureLoader,`${import.meta.env.BASE_URL}branding/lunar-${mode}${mode==='blush'?'-white':''}.svg`);
  wordmark.colorSpace=THREE.SRGBColorSpace;
@@ -47,14 +47,14 @@ function Branding({engine,mode}){
   lunar.current.material.opacity=(m.opacity??0)*(mode==='blush'?.65:.22);
  });
  return <group ref={root} name="QuietBranding" visible={false}>
-  <mesh ref={logo} position={[0,.07,0]} renderOrder={1000}>
-   <planeGeometry args={[.86,.195]}/>
+  <mesh ref={logo} position={[0,.095,0]} renderOrder={1000}>
+   <planeGeometry args={[.62,.62*image.image.height/image.image.width]}/>
    <shaderMaterial transparent depthTest={false} depthWrite={false} toneMapped={false}
     uniforms={{map:{value:image},opacity:{value:0},inkColor:{value:new THREE.Color(mode==='blush'?'#ffffff':'#f0f5ff')}}}
     vertexShader="varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}" 
     fragmentShader="uniform sampler2D map;uniform float opacity;uniform vec3 inkColor;varying vec2 vUv;void main(){vec4 ink=texture2D(map,vUv);float a=ink.a*(1.-dot(ink.rgb,vec3(.299,.587,.114)));gl_FragColor=vec4(inkColor,a*opacity);}"/>
   </mesh>
-  <mesh ref={lunar} position={[0,-.16,0]} renderOrder={1000}>
+  <mesh ref={lunar} position={[0,-.20,0]} renderOrder={1000}>
    <planeGeometry args={[.86,mode==='blush'?.0844:.0864]}/>
    <meshBasicMaterial map={wordmark} transparent opacity={0} depthTest={false} depthWrite={false} toneMapped={false}/>
   </mesh>

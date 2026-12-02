@@ -1,0 +1,7 @@
+/native/build/
+/vendor/
+/recordings/
+/public/models/
+/public/mediapipe-wasm/
+/public/kinect-settings.json
+/public/kinect-output.json

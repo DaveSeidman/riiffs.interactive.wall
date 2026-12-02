@@ -11,7 +11,7 @@ const header = `
   varying vec2 vUv;
   uniform sampler2D uSource, uVelocity, uPressure, uDivergence, uCurl;
   uniform vec2 uTexel;
-  uniform float uDt, uDrag, uVorticity, uTransitionTwist;
+  uniform float uDt, uDrag, uVorticity, uAspect;
 `;
 const noise = `
   float hash(vec2 p) { return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
@@ -27,21 +27,11 @@ const noise = `
 `;
 
 export const fluidShaders = {
-  transitionTwist: `${header}
-    void main(){
-      vec2 p=vUv;
-      // Horizontal projected sweep of a Y turn, with a mild curved return wake.
-      vec2 twist=vec2(-sin(p.x*3.14159)*cos((p.y-.5)*3.14159),
-        .18*sin(p.x*6.28318)*sin(p.y*3.14159));
-      vec2 velocity=texture2D(uVelocity,p).xy;
-      velocity+=twist*uTransitionTwist*uDt*144.;
-      gl_FragColor=vec4(velocity,0.,1.);
-    }`,
   zero: `${header} void main(){gl_FragColor=vec4(0.);}`,
   seedVelocity: `${header}
     void main() {
       // Divergence-free initial eddies, with no gravity or directional wind.
-      vec2 p=vUv*vec2(3.5555556,1.);
+      vec2 p=vUv*vec2(uAspect,1.);
       vec2 v=vec2(13.*sin(p.x*5.4)*cos(p.y*5.4),-13.*cos(p.x*5.4)*sin(p.y*5.4));
       v+=vec2(5.*sin(p.x*12.1+.8)*cos(p.y*12.1),-5.*cos(p.x*12.1+.8)*sin(p.y*12.1));
       gl_FragColor=vec4(v,0.,1.);
@@ -49,7 +39,7 @@ export const fluidShaders = {
   `,
   seedDye: `${header} ${noise}
     void main() {
-      vec2 p=vUv*vec2(3.5555556,1.)*1.5;
+      vec2 p=vUv*vec2(uAspect,1.)*1.5;
       vec2 warp=vec2(fbm(p+3.7),fbm(p-8.2));
       float cloud=fbm(p+warp*2.7);
       float grain=fbm(p*2.25+warp*3.);
@@ -93,8 +83,8 @@ export const fluidShaders = {
       vec2 velocity=texture2D(uSource,vUv).xy;
       for(int i=0;i<${MAX_FLOW_POINTS};i++) {
         if(i>=uCount) break;
-        vec2 p=(vUv-uMoves[i].xy)*vec2(3.5555556,1.);
-        vec2 ab=(uPoints[i].xy-uMoves[i].xy)*vec2(3.5555556,1.);
+        vec2 p=(vUv-uMoves[i].xy)*vec2(uAspect,1.);
+        vec2 ab=(uPoints[i].xy-uMoves[i].xy)*vec2(uAspect,1.);
         float t=clamp(dot(p,ab)/max(dot(ab,ab),.000001),0.,1.);
         vec2 d=p-ab*t;
         float wake=exp(-dot(d,d)/(uRadius*uRadius));
@@ -111,8 +101,8 @@ export const fluidShaders = {
       vec3 ink=texture2D(uSource,vUv).rgb;
       for(int i=0;i<${MAX_FLOW_POINTS};i++) {
         if(i>=uCount) break;
-        vec2 p=(vUv-uMoves[i].xy)*vec2(3.5555556,1.);
-        vec2 ab=(uPoints[i].xy-uMoves[i].xy)*vec2(3.5555556,1.);
+        vec2 p=(vUv-uMoves[i].xy)*vec2(uAspect,1.);
+        vec2 ab=(uPoints[i].xy-uMoves[i].xy)*vec2(uAspect,1.);
         float t=clamp(dot(p,ab)/max(dot(ab,ab),.000001),0.,1.);
         vec2 d=p-ab*t;
         float wake=exp(-dot(d,d)/(uRadius*uRadius*.55));

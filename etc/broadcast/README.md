@@ -34,12 +34,16 @@ A restart of the dev server may reload the tracker and require reconnecting came
 
 ## Prerecorded wall loops
 
-The three prerecorded profiles are `column` (3612 × 1080), `small-a`, and
-`small-b` (both 1920 × 1080). Open `/?render=column&mode=pulse` for the
-clean render view, substituting another profile or `mode=blush` as needed.
-These views stay in the selected mode, run choreographed simulated visitors,
-and reserve the upper right for a later logo overlay. Frame the full 16:9
-output on the smaller walls and apply the wall masks in WATCHOUT.
+Open `/?render=column&mode=pulse` for a clean render view. Use `mode=blush`
+for the other fragrance. `column` is the 3612 × 1080 left wall, `small-a`
+is the 1920 × 1080 back wall, and `small-b` is the 1920 × 1080 right wall.
+Use `/?render=full-bleed&mode=pulse` for the single 7452 × 1080 plate.
+The seams are at x=3612 and x=5532, measured from the left edge of the
+plate. Apply the venue masks in WATCHOUT.
+
+Pulse keeps the product on the left wall and the other walls carry the
+star field. Blush uses simulated poses to animate the background flow.
+Each wall reserves its upper-right area for the WATCHOUT logo overlay.
 
 With Vite running on port 8081, start an isolated Chrome session with remote
 debugging on port 9408:
@@ -53,9 +57,10 @@ open -na '/Applications/Google Chrome.app' --args --headless \
 node scripts/render-wall-loops.mjs
 ```
 
-The script requires Node.js with WebSocket support, FFmpeg with libx264, and
-FFprobe. It records one tab at a time and writes six silent H.264 MP4 files
-to `renders/` at 30 fps and 120 seconds each. The last two seconds of each
-file dissolve into its own opening. Use the Pulse files on repeat, then cue
-the matching Blush files as a separate set. To regenerate specific files, pass
-their job names, for example `node scripts/render-wall-loops.mjs column-pulse`.
+The script requires Node.js with WebSocket support, FFmpeg, and FFprobe.
+It writes six segmented clips to `renders/segmented/` and two wide plates to
+`renders/full-bleed/`. For WATCHOUT HAP MOVs, set `LUNAR_HAP_ENCODER` to an
+FFmpeg executable built with libsnappy. The default output uses H.264 MP4.
+The silent clips run at 30 fps for 120 seconds. The last two seconds dissolve
+into the opening. To render only selected clips, pass job names such as
+`column-pulse` or `full-bleed-blush`.

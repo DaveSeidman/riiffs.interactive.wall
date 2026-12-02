@@ -11,6 +11,7 @@ import { prepareAstronautMaterial } from './astronaut-materials.js';
 import AstronautVapor from './AstronautVapor.jsx';
 import { lavaPlanetGeometry } from './lava-planet-geometry.js';
 import { EclipseMotion, ECLIPSE_RADIUS_FRACTION } from './eclipse-motion.js';
+import { widePulseMoons } from './wall-render.js';
 
 function AstronautModel({ engine }) {
   const gltf=useLoader(GLTFLoader,`${import.meta.env.BASE_URL}models/astronaut/astronaut-skinned.glb`);
@@ -183,7 +184,7 @@ void main(){
  if(alpha<.001)discard;
  gl_FragColor=vec4(color/max(alpha,.001),alpha);
 }`;
-function EclipseBodies({ engine }) {
+function EclipseBodies({ engine, plate }) {
   const corona=useRef(),sun=useRef(),moon=useRef();
   const moonHeight=useLoader(THREE.TextureLoader,`${import.meta.env.BASE_URL}textures/moon-height.jpg`);
   const motion=useMemo(()=>new EclipseMotion(),[]);
@@ -194,6 +195,20 @@ function EclipseBodies({ engine }) {
   const planetUniforms=useMemo(()=>({time:{value:0}}),[]);
   const moonUniforms=useMemo(()=>({uSunOffset:{value:0},uMoonHeight:{value:moonHeight}}),[moonHeight]);
   useFrame((_,dt)=>{
+    if (plate) {
+      const t = engine.skyTime;
+      const { sun: cracked, moon: silhouette } = widePulseMoons(t, plate);
+      const pixel = engine.wall.height / plate.height;
+      for (const [body, target, z] of [[sun.current, cracked, 0], [moon.current, silhouette, .6]]) {
+        screenToWorld({ x: (target.x - plate.width / 2) * pixel, y: (plate.height / 2 - target.y) * pixel }, z, body.position);
+        body.scale.setScalar(target.radius * pixel * depthScale(z));
+      }
+      const orbit = t * 2 * Math.PI / plate.pulseSweep.loopSeconds;
+      sun.current.rotation.set(.23 + Math.sin(orbit * 2) * .08, orbit * 6, .38, 'ZXY');
+      moon.current.rotation.set(.12 * Math.sin(orbit), orbit, .15 * Math.cos(orbit * 2));
+      moonUniforms.uSunOffset.value = Math.tanh((cracked.x - silhouette.x) / 200);
+      return;
+    }
     const framing=engine.source==='kinect' ? engine.kinectOutputFraming : null;
     const m=motion.update(engine.people,engine.wall,dt,engine.paused,framing);
     const radius=engine.wall.height*ECLIPSE_RADIUS_FRACTION;
@@ -227,15 +242,15 @@ function EclipseBodies({ engine }) {
       <shaderMaterial vertexShader={moonVertex} fragmentShader={moonFragment}
         uniforms={moonUniforms} toneMapped={false}/>
     </mesh>
-    <mesh ref={corona} position={[0,0,-.5]} name="EclipseCorona">
+    {!plate && <mesh ref={corona} position={[0,0,-.5]} name="EclipseCorona">
       <planeGeometry args={[1,1]}/>
       <shaderMaterial vertexShader={eclipseVertex} fragmentShader={eclipseFragment}
         uniforms={uniforms} transparent depthWrite={false} toneMapped={false}/>
-    </mesh>
+    </mesh>}
   </group>;
 }
-export function Eclipse({ engine }) {
-  return <Suspense fallback={null}><EclipseBodies engine={engine}/></Suspense>;
+export function Eclipse({ engine, plate }) {
+  return <Suspense fallback={null}><EclipseBodies engine={engine} plate={plate}/></Suspense>;
 }
 export function BlushObjects({ engine }) {
   const { camera } = useThree();

@@ -2,18 +2,46 @@
 // then separate vertically to reveal the incoming universe through the opening.
 export const sceneBlendFragment=`
 uniform sampler2D outgoing,incoming;
-uniform float amount,phase;uniform bool unzip,reserveLogo;
+uniform float amount,phase;uniform bool unzip;
+uniform int logoPanels;
+uniform vec4 logoEdges;
 uniform vec3 logoField;
+uniform int logoGuideCount;
+uniform vec2 frameSize;
+uniform vec4 logoGuides[3];
+uniform int alignmentLineCount;
+uniform vec3 alignmentLines[18];
 varying vec2 vUv;
 float ease(float t){t=clamp(t,0.,1.);return t*t*t*(t*(t*6.-15.)+10.);}
 void main(){
  if(!unzip){
   vec4 frame=mix(texture2D(outgoing,vUv),texture2D(incoming,vUv),amount);
-  if(reserveLogo){
-   // Keep the top-right logo area quiet while feathering it into the scene.
-   vec2 start=smoothstep(vec2(.69,.67),vec2(.79,.78),vUv);
-   vec2 end=1.-smoothstep(vec2(.955,.945),vec2(1.035,1.035),vUv);
+  for(int i=0;i<3;i++){
+   if(i>=logoPanels)break;
+   // Each physical wall reserves a quiet upper-right area, even in a continuous plate.
+   float x=(vUv.x-logoEdges[i])/(logoEdges[i+1]-logoEdges[i]);
+   vec2 p=vec2(x,vUv.y);
+   vec2 start=smoothstep(vec2(.69,.67),vec2(.79,.78),p);
+   vec2 end=1.-smoothstep(vec2(.935,.945),vec2(.995,1.035),p);
    frame.rgb=mix(frame.rgb,logoField,start.x*start.y*end.x*end.y*.98);
+  }
+  for(int i=0;i<3;i++){
+   if(i>=logoGuideCount)break;
+   vec4 guide=logoGuides[i];
+   vec2 p=abs(vUv*frameSize-guide.xy)-guide.z+guide.w;
+   float edge=abs(length(max(p,0.))+min(max(p.x,p.y),0.)-guide.w);
+   frame.rgb=mix(frame.rgb,vec3(1.),1.-smoothstep(2.,3.,edge));
+  }
+  if(alignmentLineCount>0){
+   vec2 px=vec2(vUv.x,1.-vUv.y)*frameSize;
+   float edge=0.;
+   for(int i=0;i<18;i++){
+    if(i>=alignmentLineCount)break;
+    vec3 line=alignmentLines[i];
+    if(px.y>=line.y && px.y<=line.z)
+      edge=max(edge,1.-smoothstep(1.,2.,abs(px.x-line.x)));
+   }
+   frame.rgb=mix(frame.rgb,vec3(.87,.90,.99),edge*.28);
   }
   gl_FragColor=frame;return;
  }

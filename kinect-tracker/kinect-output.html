@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Kinect Output</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: #000;
+        color: #d6dde4;
+        font: 12px/1.4 system-ui, -apple-system, sans-serif;
+        cursor: none;
+      }
+      body.ui {
+        cursor: default;
+      }
+      canvas {
+        display: block;
+        width: 100vw;
+        height: 100vh;
+        object-fit: contain;
+      }
+      #panel {
+        position: fixed;
+        top: 12px;
+        left: 12px;
+        width: 270px;
+        padding: 10px 12px;
+        border-radius: 6px;
+        background: rgba(16, 20, 26, 0.92);
+        border: 1px solid #1f2730;
+        display: none;
+      }
+      body.ui #panel {
+        display: block;
+      }
+      #panel h1 {
+        margin: 0 0 8px;
+        font-size: 12px;
+        font-weight: 600;
+      }
+      #panel label {
+        display: grid;
+        grid-template-columns: 96px 1fr 44px;
+        align-items: center;
+        gap: 6px;
+        margin: 4px 0;
+      }
+      #panel label.check {
+        grid-template-columns: 96px 1fr;
+      }
+      #panel output {
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+        color: #7d8a97;
+      }
+      #panel .row {
+        display: flex;
+        gap: 6px;
+        margin-top: 8px;
+      }
+      #panel button {
+        flex: 1;
+        font: inherit;
+        color: inherit;
+        background: #1f2730;
+        border: 0;
+        border-radius: 4px;
+        padding: 4px 6px;
+        cursor: pointer;
+      }
+      #panel .hint {
+        margin-top: 8px;
+        color: #7d8a97;
+      }
+      #panel #feed {
+        margin-top: 6px;
+        color: #ffb74d;
+      }
+    </style>
+  </head>
+  <body class="ui">
+    <canvas id="out"></canvas>
+    <div id="panel">
+      <h1>Kinect pose output</h1>
+      <div id="controls"></div>
+      <div class="row">
+        <button id="life" title="Scale so the output is real size on the wall">life-size</button>
+        <button id="fit">fit to people</button>
+        <button id="fs">fullscreen</button>
+      </div>
+      <div id="feed"></div>
+      <div class="hint">H hides this panel · F fullscreen<br />Needs /kinect.html open (any browser).<br />Framing here also applies in OBS.</div>
+    </div>
+    <script type="module" src="/src/kinect/output.js"></script>
+  </body>
+</html>

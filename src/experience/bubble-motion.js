@@ -48,7 +48,7 @@ export class BubbleMotion {
       }
       const active=stream.id!==null && this.time-stream.lastSeen<.75;
       stream.fruitX+=(stream.x-stream.fruitX)*(1-Math.exp(-dt/1.2));
-      stream.lift+=(Number(active)-stream.lift)*(1-Math.exp(-dt/(active?2.4:2.8)));
+      stream.lift+=(Number(active)-stream.lift)*(1-Math.exp(-dt/(active?2.95:2.8)));
       const targetX = (stream.fruitX + .008 * Math.sin(this.time * .35 + i)) * wall.width;
       const targetY = (-.66 + stream.lift * (.63 + .025 * Math.sin(this.time * 1.1 + i))) * wall.height;
       if (stream.berryX === null) {
