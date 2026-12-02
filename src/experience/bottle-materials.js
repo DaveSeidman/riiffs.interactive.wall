@@ -1,6 +1,31 @@
-import { Box3, DoubleSide } from "three";
+import { Box3, DoubleSide, Raycaster, Vector3 } from "three";
 
 const neckSeat = object => /neck.?seat/i.test(object.name);
+
+// Seat the large bottle's lettering against the actual glass face.
+export function conformBottleLabels(root) {
+  root.updateMatrixWorld(true);
+  const shells = [], labels = [];
+  root.traverse(object => {
+    if (!object.isMesh) return;
+    if (object.userData.role === "glass" && !neckSeat(object)) shells.push(object);
+    if (object.userData.role === "label") labels.push(object);
+  });
+  if (shells.length !== 2) return;
+  const [body] = shells.map(mesh => ({ mesh, bounds: new Box3().setFromObject(mesh) }))
+    .sort((a, b) => a.bounds.min.y - b.bounds.min.y);
+  const ray = new Raycaster(new Vector3(0, 0, body.bounds.max.z + .1), new Vector3(0, 0, -1));
+  const point = new Vector3();
+  for (const label of labels) {
+    label.getWorldPosition(point);
+    ray.ray.origin.x = point.x;
+    ray.ray.origin.y = point.y;
+    const hit = ray.intersectObject(body.mesh)[0];
+    if (!hit) continue;
+    point.z = hit.point.z + .003;
+    label.position.copy(label.parent.worldToLocal(point));
+  }
+}
 
 /** Keep pigmented interiors in the opaque pass, ahead of their refractive glass shells. */
 export function prepareBottleMaterials(root) {

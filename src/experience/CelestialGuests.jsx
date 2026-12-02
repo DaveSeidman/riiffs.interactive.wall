@@ -3,7 +3,7 @@ import { useFrame, useThree, useLoader } from '@react-three/fiber';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
-import { verticalFov, depthScale, screenToWorld, ASTRONAUT_BACK_Z } from './scene-space.js';
+import { verticalFov, depthScale, screenToWorld, worldToScreen, ASTRONAUT_BACK_Z } from './scene-space.js';
 import { AstronautMotion } from './astronaut-motion.js';
 import { AstronautSwimmer } from './astronaut-rig.js';
 import { AstronautAttitude } from './astronaut-attitude.js';
@@ -11,9 +11,10 @@ import { prepareAstronautMaterial } from './astronaut-materials.js';
 import AstronautVapor from './AstronautVapor.jsx';
 import { lavaPlanetGeometry } from './lava-planet-geometry.js';
 import { EclipseMotion, ECLIPSE_RADIUS_FRACTION } from './eclipse-motion.js';
+import { clearEclipsePair } from './eclipse-clearance.js';
 import { widePulseMoons } from './wall-render.js';
 
-function AstronautModel({ engine }) {
+function AstronautModel({ engine, screenBounds }) {
   const gltf=useLoader(GLTFLoader,`${import.meta.env.BASE_URL}models/astronaut/astronaut-skinned.glb`);
   const root=useRef();
   const motion=useMemo(()=>new AstronautMotion(),[]);
@@ -54,14 +55,21 @@ function AstronautModel({ engine }) {
     root.current.scale.setScalar(1.1);
     swimmer.update(root.current,{...m,depthScale:depth});
     swimmer.fitScreenHeight(root.current,m,engine.paused?0:Math.min(dt,.05));
+    const center=worldToScreen(root.current.position);
+    const extents=swimmer.screenExtents;
+    if (extents) screenBounds.current={
+      left:center.x+extents.left, right:center.x+extents.right,
+      bottom:center.y+extents.bottom, top:center.y+extents.top,
+    };
     root.current.userData.focusTarget=swimmer.bones.get("head")?.bone;
     root.current.userData.focusNear=near;
     root.current.userData.astronaut={targetId:m.targetId,trackingSeconds:m.attention,apparentHeight:m.height,phase:m.phase};
-  });
+  }, -.2);
+  useEffect(()=>()=>{screenBounds.current=null;},[screenBounds]);
   return <><group ref={root} name="SwimmingAstronaut"><primitive object={model}/></group><AstronautVapor root={root} motion={motion} engine={engine}/></>;
 }
-export function Astronaut({engine}) {
-  return <Suspense fallback={null}><AstronautModel engine={engine}/></Suspense>;
+export function Astronaut({engine,screenBounds}) {
+  return <Suspense fallback={null}><AstronautModel engine={engine} screenBounds={screenBounds}/></Suspense>;
 }
 
 // The bodies are true opaque spheres. Only the surrounding corona uses a billboard.
@@ -184,10 +192,11 @@ void main(){
  if(alpha<.001)discard;
  gl_FragColor=vec4(color/max(alpha,.001),alpha);
 }`;
-function EclipseBodies({ engine, plate }) {
+function EclipseBodies({ engine, plate, astronautBounds }) {
   const corona=useRef(),sun=useRef(),moon=useRef();
   const moonHeight=useLoader(THREE.TextureLoader,`${import.meta.env.BASE_URL}textures/moon-height.jpg`);
   const motion=useMemo(()=>new EclipseMotion(),[]);
+  const offset=useRef({x:0,y:0});
   const uniforms=useMemo(()=>({time:{value:0},uWall:{value:new THREE.Vector2()},
     uSun:{value:new THREE.Vector2()},uMoon:{value:new THREE.Vector2()},uRadius:{value:1}}),[]);
   const planetGeometry=useMemo(()=>lavaPlanetGeometry(),[]);
@@ -212,22 +221,27 @@ function EclipseBodies({ engine, plate }) {
     const framing=engine.source==='kinect' ? engine.kinectOutputFraming : null;
     const m=motion.update(engine.people,engine.wall,dt,engine.paused,framing);
     const radius=engine.wall.height*ECLIPSE_RADIUS_FRACTION;
+    if (!engine.paused) {
+      offset.current=clearEclipsePair(m.sun,m.moon,radius*1.16,astronautBounds.current,engine.wall,offset.current,Math.min(dt,.05));
+    }
+    const sunCenter={x:m.sun.x+offset.current.x,y:m.sun.y+offset.current.y};
+    const moonCenter={x:m.moon.x+offset.current.x,y:m.moon.y+offset.current.y};
     const liveUniforms=corona.current.material.uniforms;
     liveUniforms.time.value=m.time;
     liveUniforms.uWall.value.set(engine.wall.width,engine.wall.height);
-    liveUniforms.uSun.value.set(m.sun.x,m.sun.y);liveUniforms.uMoon.value.set(m.moon.x,m.moon.y);
+    liveUniforms.uSun.value.set(sunCenter.x,sunCenter.y);liveUniforms.uMoon.value.set(moonCenter.x,moonCenter.y);
     // Match the raised crust, rather than the old unit-sphere silhouette.
     const outerRadius=radius*1.08;
     liveUniforms.uRadius.value=outerRadius;
     corona.current.scale.set(engine.wall.width*depthScale(-.5),engine.wall.height*depthScale(-.5),1);
-    screenToWorld(m.sun,0,sun.current.position);
-    screenToWorld(m.moon,.6,moon.current.position);
+    screenToWorld(sunCenter,0,sun.current.position);
+    screenToWorld(moonCenter,.6,moon.current.position);
     sun.current.scale.setScalar(radius*depthScale(0));
     moon.current.scale.setScalar(outerRadius*(.855/.83)*depthScale(.6));
     // Angular velocity gently ramps up from rest; the material stays in object space.
     const spin=m.time-2*(1-Math.exp(-m.time/2));
-    sun.current.rotation.set(.23,spin*.32,.38,'ZXY');
-    moon.current.rotation.set(spin*.017,spin*.023,0);
+    sun.current.rotation.set(.23,spin*.17,.38,'ZXY');
+    moon.current.rotation.set(spin*.009,spin*.012,0);
     sun.current.material.uniforms.time.value=m.time;
     moon.current.material.uniforms.uSunOffset.value=Math.tanh((m.sun.x-m.moon.x)/(radius*2));
     sun.current.userData.eclipse={controlled:m.controlled,alignment:m.alignment};
@@ -249,8 +263,8 @@ function EclipseBodies({ engine, plate }) {
     </mesh>}
   </group>;
 }
-export function Eclipse({ engine, plate }) {
-  return <Suspense fallback={null}><EclipseBodies engine={engine} plate={plate}/></Suspense>;
+export function Eclipse({ engine, plate, astronautBounds }) {
+  return <Suspense fallback={null}><EclipseBodies engine={engine} plate={plate} astronautBounds={astronautBounds}/></Suspense>;
 }
 export function BlushObjects({ engine }) {
   const { camera } = useThree();

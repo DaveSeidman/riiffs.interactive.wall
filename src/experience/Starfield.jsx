@@ -34,6 +34,7 @@ import {
 } from "./scene-space.js";
 
 const MAX_SEGMENTS = BONES.length * MAX_PEOPLE;
+const STAR_RESPONSE_SECONDS = 0.45;
 const CAMERA_OPTIONS = {
   position: [0, 0, CAMERA_Z],
   near: CAMERA_NEAR,
@@ -96,10 +97,10 @@ const vertexShader = `
         delta = (n*.28 + tangent*.16) * influence;
       }
     }
-    p += delta * uStrength * .64 * (.7 + aSeed.z*.5);
+    p += delta * uStrength * .24 * (.7 + aSeed.z*.5);
     vOrbit=smoothstep(0.,1.,aOrbit.z);
     p=mix(p,aOrbit.xy,vOrbit);
-    energy*=1.-vOrbit*.8;
+    energy*=.65*(1.-vOrbit*.8);
     vWall=p;
     vEnergy = energy * min(uStrength,1.5); vSeed = aSeed.x; vDepth = aSeed.z;
     vAngle = atan(delta.y+.001,delta.x+.001);
@@ -152,6 +153,7 @@ function seededRandom(seed) {
 
 function Stars({ engine, settings, sweep }) {
   const points = useRef();
+  const starSegments = useRef(new Map());
   const geometry = useMemo(() => {
     // The sweep fills a narrow rectangle instead of the rotating sky's full disc.
     const count = sweep ? Math.round(settings.particles * .2) : settings.particles;
@@ -292,18 +294,46 @@ function Stars({ engine, settings, sweep }) {
       engine.source === "kinect" ? engine.kinectOutputFraming : null,
       0.4,
     );
+    const segments = starSegments.current;
+    const active = new Set();
+    const blend = -Math.expm1(-(engine.paused ? 0 : Math.min(dt, 0.1)) / STAR_RESPONSE_SECONDS);
     let n = 0;
-    for (const person of engine.people)
+    const write = ({ a, b }) => {
+      u.uA.value[n].copy(a);
+      u.uB.value[n].copy(b);
+      n++;
+    };
+    for (const person of engine.people.slice(0, MAX_PEOPLE))
       for (const [ai, bi] of BONES) {
         const a = person.joints[ai],
           b = person.joints[bi];
         if (!a?.p3 || !b?.p3 || a.vis < minVisibility || b.vis < minVisibility) continue;
         const pa = project(a.p3), pb = project(b.p3);
-        u.uA.value[n].set(pa.x, pa.y, 0, pa.influence);
-        u.uB.value[n].set(pb.x, pb.y, 0, pb.influence);
-        n++;
-        if (n === MAX_SEGMENTS) break;
+        const key = `${person.id}:${ai}:${bi}`;
+        let segment = segments.get(key);
+        if (!segment) {
+          segment = {
+            a: new THREE.Vector4(pa.x, pa.y, 0, 0),
+            b: new THREE.Vector4(pb.x, pb.y, 0, 0),
+          };
+          segments.set(key, segment);
+        }
+        segment.a.x += (pa.x - segment.a.x) * blend;
+        segment.a.y += (pa.y - segment.a.y) * blend;
+        segment.a.w += (pa.influence - segment.a.w) * blend;
+        segment.b.x += (pb.x - segment.b.x) * blend;
+        segment.b.y += (pb.y - segment.b.y) * blend;
+        segment.b.w += (pb.influence - segment.b.w) * blend;
+        active.add(key);
+        write(segment);
       }
+    for (const [key, segment] of segments) {
+      if (active.has(key)) continue;
+      segment.a.w *= 1 - blend;
+      segment.b.w *= 1 - blend;
+      if (Math.max(segment.a.w, segment.b.w) < 0.001) segments.delete(key);
+      else if (n < MAX_SEGMENTS) write(segment);
+    }
     u.uCount.value = n;
   }, -.4);
   return (
@@ -516,7 +546,7 @@ function Post({ bloom, mode, onReady, onModeChange, modeRequest, pulseRoot, blus
       target.depthTexture=new THREE.DepthTexture(width,height,THREE.UnsignedIntType);
     }
     const dof=new FeatherDepthOfField(scene,camera,{aperture:10,maxBlur:16});
-    const astronautDof=new FeatherDepthOfField(scene,camera,{layer:2,isolateEnvironment:false,focus:6,aperture:48,maxBlur:10,occlude:true,foregroundBlur:.08,focusRange:.12});
+    const astronautDof=new FeatherDepthOfField(scene,camera,{layer:2,isolateEnvironment:false,focus:6,aperture:48,maxBlur:5,occlude:true,foregroundBlur:.08,focusRange:.12});
     const glow = new StableBloomPass(.65,1.15);
     const output = new OutputPass();
     // Full-screen image passes must ignore geometry depth left in ping-pong targets.
@@ -670,6 +700,7 @@ export default function Starfield({
 }) {
   const [overlap,setOverlap]=useState(false);
   const pulseRoot=useRef(),blushRoot=useRef();
+  const astronautBounds=useRef(null);
   // A fixed backing resolution is independent of CSS preview size and device pixel ratio.
   return (
     <Canvas
@@ -704,8 +735,8 @@ export default function Starfield({
         <Atmosphere engine={engine} settings={settings} sweep={wallRender?.pulseSweep} />
         {!wallRender && <InteractionScene engine={engine} />}
         {(!wallRender || wallRender.pulseProduct) && <ModeProducts engine={engine} mode="pulse" showcase={wallRender?.productArea ?? (wallRender ? 1 : 0)} plate={wallRender?.pulseSweep ? wallRender : undefined}/>}
-        {(!wallRender || wallRender.pulseSweep) && <Eclipse engine={engine} plate={wallRender}/>}
-        {!wallRender && <Astronaut engine={engine}/>}
+        {(!wallRender || wallRender.pulseSweep) && <Eclipse engine={engine} plate={wallRender} astronautBounds={astronautBounds}/>}
+        {!wallRender && <Astronaut engine={engine} screenBounds={astronautBounds}/>}
         {!wallRender && <QuietBrandingOverlay engine={engine} mode="pulse"/>}
       </group>}
       <Skeletons engine={engine} visible={settings.skeletons} />
