@@ -97,6 +97,7 @@ class FluidField {
       uDt: { value: 0 },
       uDrag: { value: 0 },
       uVorticity: { value: 22 },
+      uDustDrift: { value: 1 },
       uForward: { value: this.forward.texture },
       uBackward: { value: this.backward.texture },
       uSeed: { value: this.seed.texture },
@@ -164,6 +165,7 @@ class FluidField {
       uniforms: {
         uPositions: { value: null },
         uVelocity: { value: null },
+        uDustDrift: this.uniforms.uDustDrift,
         uAmount: { value: BLUSH_DEFAULTS.fluidDust },
         uColor: { value: new THREE.Color("#fff3f8") },
       },
@@ -180,10 +182,11 @@ class FluidField {
     this.renderer.setRenderTarget(target);
     this.renderer.render(this.scene, this.camera);
   }
-  tick(dt, engine, settings) {
+  tick(dt, engine, settings, ambient) {
     this.impulses = [];
     const gl = this.renderer,
       u = this.uniforms;
+    u.uDustDrift.value = ambient ? .45 : 1;
     const previousTarget = gl.getRenderTarget();
     const previousScissorTest = gl.getScissorTest();
     const previousAutoClear = gl.autoClear;
@@ -215,7 +218,7 @@ class FluidField {
         this.impulses = impulses;
         u.uRadius.value = settings.fluidRadius / engine.wall.height;
         u.uForce.value = settings.fluidForce;
-        u.uVorticity.value = settings.fluidCurl;
+        u.uVorticity.value = settings.fluidCurl * (ambient ? .4 : 1);
         if (impulses.length) {
           u.uCount.value = impulses.length;
           impulses.forEach((p, i) => {
@@ -227,7 +230,7 @@ class FluidField {
           this.velocity.swap();
         }
         // Bounded substeps keep a stalled tab from exploding the fluid on return.
-        const elapsed = Math.min(Math.max(0, dt), 1 / 30) * .82;
+        const elapsed = Math.min(Math.max(0, dt), 1 / 30) * (ambient ? .27 : .82);
         const steps = Math.max(1, Math.ceil(elapsed * 60));
         for (let i = 0; i < steps; i++)
           this.step(elapsed / steps, settings.fluidDrag);
@@ -299,7 +302,7 @@ class FluidField {
   }
 }
 
-export default function Blush({ engine, settings, renderAspect, wide }) {
+export default function Blush({ engine, settings, renderAspect, wide, ambient }) {
   const { gl } = useThree();
   const field = useMemo(() => new FluidField(gl, renderAspect), [gl, renderAspect]);
   useEffect(() => {
@@ -310,7 +313,7 @@ export default function Blush({ engine, settings, renderAspect, wide }) {
       field.dispose();
     };
   }, [field]);
-  useFrame((_, dt) => field.tick(dt, engine, settings), -1.9);
+  useFrame((_, dt) => field.tick(dt, engine, settings, ambient), -1.9);
   return (
     <>
       <mesh
@@ -319,8 +322,9 @@ export default function Blush({ engine, settings, renderAspect, wide }) {
         frustumCulled={false}
         renderOrder={-1}
       />
-      <BlushPetals engine={engine} wide={wide} />
+      <BlushPetals engine={engine} wide={wide} ambient={ambient} />
       <points
+        name="BlushDust"
         geometry={field.dustGeometry}
         material={field.dustMaterial}
         frustumCulled={false}

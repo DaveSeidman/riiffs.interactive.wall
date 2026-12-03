@@ -53,12 +53,13 @@ export const fluidShaders = {
     }
   `,
   advectDust: `${header} ${noise}
+    uniform float uDustDrift;
     void main() {
       vec4 particle=texture2D(uSource,vUv);
       // Midpoint integration samples the same projected velocity used to carry the ink.
-      vec2 velocity=texture2D(uVelocity,particle.xy).xy*uTexel;
+      vec2 velocity=texture2D(uVelocity,particle.xy).xy*uTexel*uDustDrift;
       vec2 midpoint=clamp(particle.xy+velocity*uDt*.5,vec2(0.),vec2(1.));
-      particle.xy+=texture2D(uVelocity,midpoint).xy*uTexel*uDt;
+      particle.xy+=texture2D(uVelocity,midpoint).xy*uTexel*uDt*uDustDrift;
       particle.z+=uDt/(35.+particle.w*60.);
       if(particle.z>=1. || any(lessThan(particle.xy,vec2(0.))) || any(greaterThan(particle.xy,vec2(1.)))) {
         particle.w=fract(particle.w+.618033989);
@@ -210,14 +211,19 @@ export const blushDisplay = `
 export const dustVertex = `
   attribute vec2 aLookup;
   uniform sampler2D uPositions,uVelocity;
-  varying float vSeed,vFade,vSpeed;
+  uniform float uDustDrift;
+  varying float vSeed,vFade,vSpeed,vBrightness;
   varying vec2 vDirection;
   void main() {
     vec4 particle=texture2D(uPositions,aLookup);
     vec2 velocity=texture2D(uVelocity,particle.xy).xy;
     vSeed=particle.w;
     vFade=smoothstep(0.,.07,particle.z)*(1.-smoothstep(.85,1.,particle.z));
-    vSpeed=clamp(length(velocity)/80.,0.,1.);
+    vSpeed=clamp(length(velocity)*uDustDrift/80.,0.,1.);
+    // Hash the fixed particle ID so brightness stays steady as it moves and
+    // varies independently of the size picked from its simulation seed.
+    vec2 id=floor(aLookup*128.);
+    vBrightness=mix(.71,.94,fract(sin(dot(id,vec2(13.33,73.61)))*43758.5453));
     vDirection=normalize(velocity+vec2(.001,0.));
     gl_Position=vec4(particle.xy*2.-1.,0.,1.);
     gl_PointSize=(2.8+pow(particle.w,2.)*4.)*(1.+vSpeed*.4);
@@ -227,7 +233,7 @@ export const dustVertex = `
 export const dustFragment = `
   uniform vec3 uColor;
   uniform float uAmount;
-  varying float vSeed,vFade,vSpeed;
+  varying float vSeed,vFade,vSpeed,vBrightness;
   varying vec2 vDirection;
   void main() {
     if(vSeed>uAmount) discard;
@@ -237,6 +243,6 @@ export const dustFragment = `
     uv.y*=1.+vSpeed;
     float r=length(uv)*2.;
     float alpha=exp(-r*r*3.)*(1.-smoothstep(.7,1.,r));
-    gl_FragColor=vec4(uColor,alpha*vFade*(.7+vSeed*.25));
+    gl_FragColor=vec4(uColor,alpha*vFade*vBrightness);
   }
 `;

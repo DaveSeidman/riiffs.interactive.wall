@@ -33,7 +33,7 @@ const FRAGMENT = `
     float redPigment = smoothstep(.14, .52, color.r - color.g);
     vec3 violetTint = vec3(color.r * .78, color.g * .67, mix(color.b, color.r, .76));
     color = mix(color, violetTint, .10 * redPigment);
-    vec3 normal = normalize(petalNormal) * (gl_FrontFacing ? 1. : -1.);
+    vec3 normal = normalize(petalNormal);
     vec3 light = normalize(vec3(-.48, .73, .49));
     float facing = dot(normal, light);
     float diffuse = max(0., facing);
@@ -48,7 +48,7 @@ const FRAGMENT = `
   }
 `;
 
-function FallingPetals({ engine, wide }) {
+function FallingPetals({ engine, wide, ambient }) {
   const gltf = useLoader(GLTFLoader, `${import.meta.env.BASE_URL}models/petals/rose-petals.glb`);
   const albedo = useLoader(THREE.TextureLoader, `${import.meta.env.BASE_URL}models/petals/rose-petal-albedo.png`);
   const field = useMemo(() => {
@@ -61,19 +61,19 @@ function FallingPetals({ engine, wide }) {
       vertexShader: VERTEX,
       fragmentShader: FRAGMENT,
       uniforms: { petalAlbedo: { value: albedo }, fadeAtWallEnds: { value: wide } },
-      side: THREE.DoubleSide,
+      side: THREE.FrontSide,
       transparent: true,
       depthWrite: false,
-      forceSinglePass: true,
     });
     const models = [];
     gltf.scene.traverse(object => {
       if (object.isMesh && object.name.startsWith('Petal_')) models.push(object);
     });
-    const variants = models.slice(0, PETAL_COUNT);
+    const petalCount = ambient ? 12 : PETAL_COUNT;
+    const variants = models.slice(0, petalCount);
     const batches = variants.map((model, variant) => {
       // Use the mesh itself so Blender's side-by-side layout does not offset the instances.
-      const count = Math.ceil((PETAL_COUNT - variant) / variants.length);
+      const count = Math.ceil((petalCount - variant) / variants.length);
       const mesh = new THREE.InstancedMesh(model.geometry, material, count);
       mesh.name = model.name;
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -81,7 +81,7 @@ function FallingPetals({ engine, wide }) {
       mesh.layers.set(1);
       return mesh;
     });
-    const petals = Array.from({ length: batches.length ? PETAL_COUNT : 0 }, () => ({
+    const petals = Array.from({ length: batches.length ? petalCount : 0 }, () => ({
       x: (Math.random() - .5) * (wide ? .96 : 1),
       y: Math.random() - .5,
       z: -16 + 22 * Math.random(),
@@ -93,7 +93,7 @@ function FallingPetals({ engine, wide }) {
       vx: 0,
     }));
     return { batches, petals, material, dummy: new THREE.Object3D(), time: 0 };
-  }, [gltf, albedo, wide]);
+  }, [gltf, albedo, wide, ambient]);
 
   useEffect(() => () => {
     field.batches.forEach(mesh => mesh.dispose());
@@ -101,7 +101,7 @@ function FallingPetals({ engine, wide }) {
   }, [field]);
 
   useFrame((_, delta) => {
-    const dt = engine.paused ? 0 : Math.min(delta, .05) * .78;
+    const dt = engine.paused ? 0 : Math.min(delta, .05) * (ambient ? .42 : .78);
     field.time += dt;
     const t = field.time;
     const { width, height } = engine.wall;

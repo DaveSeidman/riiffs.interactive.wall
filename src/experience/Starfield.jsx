@@ -150,17 +150,18 @@ function seededRandom(seed) {
   };
 }
 
-function Stars({ engine, settings, sweep }) {
+function Stars({ engine, settings, sweep, ambient }) {
   const points = useRef();
   const geometry = useMemo(() => {
-    // The sweep fills a narrow rectangle instead of the rotating sky's full disc.
-    const count = sweep ? Math.round(settings.particles * .2) : settings.particles;
+    // Two continuous copies of the sweep let it move half as far in one loop.
+    const sweepCount = Math.round(settings.particles * .075);
+    const count = sweep ? sweepCount * 2 : settings.particles;
     const p = new Float32Array(count * 3),
       seeds = new Float32Array(count * 3);
     const random = seededRandom(711);
-    for (let i = 0; i < count; i++) {
+    for (let i = 0; i < (sweep ? sweepCount : count); i++) {
       if (sweep) {
-        p[i * 3] = random() * 2 - 1;
+        p[i * 3] = random() - 1;
         p[i * 3 + 1] = random() * 2 - 1;
       } else {
         const angle = random() * Math.PI * 2,
@@ -171,6 +172,12 @@ function Stars({ engine, settings, sweep }) {
       seeds[i * 3] = random();
       seeds[i * 3 + 1] = random();
       seeds[i * 3 + 2] = random();
+      if (sweep) {
+        const twin = (i + sweepCount) * 3;
+        p[twin] = p[i * 3] + 1;
+        p[twin + 1] = p[i * 3 + 1];
+        seeds.set(seeds.subarray(i * 3, i * 3 + 3), twin);
+      }
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute("position", new THREE.BufferAttribute(p, 3));
@@ -258,7 +265,7 @@ function Stars({ engine, settings, sweep }) {
     if (sweep) {
       const tile = engine.wall.width + 1.4;
       u.uSkyTile.value = tile;
-      u.uSkyOffset.value.set(-tile * (engine.skyTime % sweep.loopSeconds) / sweep.loopSeconds, 0);
+      u.uSkyOffset.value.set(-.5 * tile * (engine.skyTime % sweep.loopSeconds) / sweep.loopSeconds, 0);
     } else {
       u.uSkyOffset.value.set(engine.skyView.offsetX, engine.skyView.offsetY);
       u.uSkyTile.value = engine.skyView.tile;
@@ -266,7 +273,7 @@ function Stars({ engine, settings, sweep }) {
     u.uMoon.value.set(
       engine.skyView.x,
       engine.skyView.y,
-      moonVisible(system.config.scene) ? m.radius : 0,
+      !ambient && moonVisible(system.config.scene) ? m.radius : 0,
       m.radius,
     );
     for (let i = 0; i < 2; i++) {
@@ -277,7 +284,7 @@ function Stars({ engine, settings, sweep }) {
       u.uBottles.value[i].set(
         screen.x,
         screen.y,
-        i===0 && productsVisible(system.config.scene) && b.phase !== "hidden"
+        !ambient && i===0 && productsVisible(system.config.scene) && b.phase !== "hidden"
           ? 0.125 * b.scale * perspective
           : 0,
         0.2 * b.scale * perspective,
@@ -496,10 +503,10 @@ function Atmosphere({ engine, settings, sweep }) {
   );
 }
 
-function FrameDriver({ engine, settings, wallRender, mode }) {
+function FrameDriver({ engine, settings, wallRender }) {
   useFrame((_, dt) => {
-    engine.skySpeed = settings.drift;
-    if (wallRender) choreographWall(engine, wallRender, mode);
+    engine.skySpeed = settings.drift * (wallRender ? .5 : 1);
+    if (wallRender) choreographWall(engine);
     engine.step(dt);
   }, -3);
   return null;
@@ -690,17 +697,17 @@ export default function Starfield({
       }}
       camera={CAMERA_OPTIONS}
     >
-      <FrameDriver engine={engine} settings={settings} wallRender={wallRender} mode={mode} />
+      <FrameDriver engine={engine} settings={settings} wallRender={wallRender} />
       <SceneCamera engine={engine}/>
       {(mode==='blush'||overlap) && <group ref={blushRoot} name="BlushScene">
-        <Blush key={fluidVersion} engine={engine} settings={settings} renderAspect={wallRender ? wallRender.width/wallRender.height : undefined} wide={!!wallRender?.wideLayout} />
+        <Blush key={fluidVersion} engine={engine} settings={settings} renderAspect={wallRender ? wallRender.width/wallRender.height : undefined} wide={!!wallRender?.wideLayout} ambient={!!wallRender} />
         <BlushObjects engine={engine} />
         {!wallRender && <BlushFruit engine={engine} />}
         {(!wallRender || wallRender.wideLayout) && <ModeProducts engine={engine} mode="blush" plate={wallRender}/>}
         {!wallRender && <QuietBrandingOverlay engine={engine} mode="blush"/>}
       </group>}
       {(mode==='pulse'||overlap) && <group ref={pulseRoot} name="PulseScene">
-        <Stars engine={engine} settings={settings} sweep={wallRender?.pulseSweep} />
+        <Stars engine={engine} settings={settings} sweep={wallRender?.pulseSweep} ambient={!!wallRender} />
         <Atmosphere engine={engine} settings={settings} sweep={wallRender?.pulseSweep} />
         {!wallRender && <InteractionScene engine={engine} />}
         {(!wallRender || wallRender.pulseProduct) && <ModeProducts engine={engine} mode="pulse" showcase={wallRender?.productArea ?? (wallRender ? 1 : 0)} plate={wallRender?.pulseSweep ? wallRender : undefined}/>}

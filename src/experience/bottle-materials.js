@@ -1,6 +1,44 @@
-import { Box3, DoubleSide } from "three";
+import { Box3, DoubleSide, FrontSide, ShaderChunk, Vector2 } from "three";
 
 const neckSeat = object => /neck.?seat/i.test(object.name);
+
+function softenMatingFace(shell, top) {
+  shell.geometry.computeBoundingBox();
+  const { min, max } = shell.geometry.boundingBox;
+  const join = new Vector2(top ? max.y : min.y, (max.y - min.y) * .075);
+  for (const material of [shell.material].flat()) {
+    if (!material?.isMeshPhysicalMaterial) continue;
+    material.onBeforeCompile = shader => {
+      shader.uniforms.bottleJoin = { value: join };
+      shader.vertexShader = `
+        varying vec2 matingFace;
+      ` + shader.vertexShader.replace('#include <begin_vertex>', `
+        #include <begin_vertex>
+        matingFace = vec2(position.y, normal.y);
+      `);
+      shader.fragmentShader = `
+        varying vec2 matingFace;
+        uniform vec2 bottleJoin;
+      ` + shader.fragmentShader.replace('#include <lights_fragment_end>', `
+        #include <lights_fragment_end>
+        float joinFace = (1. - smoothstep(0., bottleJoin.y, abs(matingFace.x - bottleJoin.x)))
+          * smoothstep(.80, .98, abs(matingFace.y));
+        // The two broad mating faces should read as one quiet join. Preserve
+        // the bevel and the refraction through the front and sides.
+        reflectedLight.directSpecular *= 1. - .78 * joinFace;
+        reflectedLight.indirectSpecular *= 1. - .78 * joinFace;
+        #ifdef USE_CLEARCOAT
+          clearcoatSpecularDirect *= 1. - .85 * joinFace;
+          clearcoatSpecularIndirect *= 1. - .85 * joinFace;
+        #endif
+      `).replace('#include <transmission_fragment>',
+        ShaderChunk.transmission_fragment.replace('material.thickness = thickness;',
+          'material.thickness = thickness * (1. - .82 * joinFace);'));
+    };
+    material.customProgramCacheKey = () => 'bottle-mating-face-v1';
+    material.needsUpdate = true;
+  }
+}
 
 /** Keep pigmented interiors in the opaque pass, ahead of their refractive glass shells. */
 export function prepareBottleMaterials(root) {
@@ -11,8 +49,9 @@ export function prepareBottleMaterials(root) {
     if (object.userData.role === "glass") (neckSeat(object) ? seats : shells).push(object);
   });
   if (shells.length === 2) {
-    const [lower, upper] = shells.map(object => new Box3().setFromObject(object))
-      .sort((a, b) => a.min.y - b.min.y);
+    const [base, cap] = shells.map(object => ({ object, box: new Box3().setFromObject(object) }))
+      .sort((a, b) => a.box.min.y - b.box.min.y);
+    const lower = base.box, upper = cap.box;
     for (const label of labels) {
       // Keep the ink on the front of the outer shell and out of transmission captures.
       label.position.z = Math.max(label.position.z, lower.max.z + .009);
@@ -22,18 +61,31 @@ export function prepareBottleMaterials(root) {
       }
     }
     const gap = upper.min.y - lower.max.y;
+    if (gap > 0) {
+      // Each half has its own mating-face height, even when glTF shares the glass.
+      const baseMaterials = [base.object.material].flat();
+      const separate = material => baseMaterials.includes(material) ? material.clone() : material;
+      cap.object.material = Array.isArray(cap.object.material)
+        ? cap.object.material.map(separate) : separate(cap.object.material);
+      softenMatingFace(base.object, true);
+      softenMatingFace(cap.object, false);
+    }
     if (gap > 0) for (const seat of seats) {
       const bounds = new Box3().setFromObject(seat);
-      seat.scale.y *= gap * .96 / (bounds.max.y - bounds.min.y);
+      const height = bounds.max.y - bounds.min.y;
+      if (height <= 0) continue;
+      seat.scale.y *= gap * .72 / height;
       seat.position.y = (upper.min.y + lower.max.y) / 2;
       // The narrow seam sits between two refractive shells. Give it one simple
       // glass highlight to avoid sampling the same seam through multiple passes.
       const material = seat.material;
       material.transmission = 0;
       material.transparent = true;
-      material.opacity = .48;
-      material.roughness = .25;
-      material.clearcoat = .35;
+      material.opacity = .26;
+      material.roughness = .55;
+      material.clearcoat = 0;
+      material.specularIntensity = .2;
+      material.side = FrontSide;
       material.depthWrite = false;
     }
   }

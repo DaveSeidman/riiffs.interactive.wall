@@ -1,6 +1,6 @@
-const left = { panel: "left", width: 3612, height: 1080, phase: 0, pulseProduct: true };
-const back = { panel: "back", width: 1920, height: 1080, phase: 1.8 };
-const right = { panel: "right", width: 1920, height: 1080, phase: 3.7 };
+const left = { panel: "left", width: 3612, height: 1080, pulseProduct: true };
+const back = { panel: "back", width: 1920, height: 1080 };
+const right = { panel: "right", width: 1920, height: 1080 };
 const plateWidth = left.width + back.width + right.width;
 
 export const WALL_RENDERS = Object.freeze({
@@ -11,7 +11,6 @@ export const WALL_RENDERS = Object.freeze({
     panel: "full-bleed",
     width: plateWidth,
     height: 1080,
-    phase: 0,
     pulseProduct: true,
     productArea: left.width / plateWidth,
     logoEdges: [0, left.width / plateWidth, (left.width + back.width) / plateWidth, 1],
@@ -50,7 +49,7 @@ const fullBleedWall = {
 };
 const fullBleedPulse = {
   ...fullBleedWall,
-  pulseSweep: { loopSeconds: fullBleedWall.wideLayout.loopSeconds, archHeight: .065, nebulaSpeed: .27 },
+  pulseSweep: { loopSeconds: fullBleedWall.wideLayout.loopSeconds, archHeight: .065, nebulaSpeed: .135 },
 };
 
 export function wallRenderProfile(wall, mode, { layoutGuides = false, alignmentGuides = false } = {}) {
@@ -71,7 +70,7 @@ export function widePulseMoons(time, profile) {
   const { loopSeconds } = profile.pulseSweep;
   const phase = time / loopSeconds * turn;
   const center = profile.width * (.5 + .347 * Math.sin(phase));
-  const duet = phase * 4 + .65;
+  const duet = phase * 2 + .65;
   return {
     sun: { x: center + 260 * Math.cos(duet), y: 440 + 156 * Math.sin(duet), radius: 105 },
     moon: { x: center - 215 * Math.cos(duet), y: 440 - 143 * Math.sin(duet + .28), radius: 74 },
@@ -101,16 +100,7 @@ export function wideWallBottle(time, { loopSeconds }, mode) {
   };
 }
 
-export function choreographWall(engine, profile, mode) {
-  const t = engine.time, phase = profile.phase;
-  const half = engine.wall.width / 2;
-  engine.sim.count = mode === "blush" ? 2 : 0;
+export function choreographWall(engine) {
+  engine.sim.count = 0;
   engine.sim.motion = "manual";
-  for (let i = 0; i < engine.sim.count; i++) {
-    const p = engine.sim.positions[i];
-    p.x = half * ((i === 0 ? -.33 : .30) + .26 * Math.sin(t * (.17 + .03 * i) + phase + i)
-      + .10 * Math.sin(t * .37 + phase * 2 + i * 2));
-    p.distance = .97 + .44 * Math.sin(t * .29 + phase + i * 2.1);
-    engine.sim.raised[p.id] = Math.cos(t * .37 + phase + i * 2.5) > .87;
-  }
 }

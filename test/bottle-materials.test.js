@@ -85,3 +85,31 @@ test("bottle highlights broaden while glass and shimmer colors remain intact", (
   assert.equal(flecks.roughness,.38);assert.equal(flecks.metalness,.5);
   assert.ok(flecks.color.equals(color));
 });
+
+test("the glass halves shade their own mating faces and the neck seat clears both", () => {
+  const optical = new THREE.MeshPhysicalMaterial({ transmission: 1, side: THREE.DoubleSide });
+  const half = (height, y, material) => {
+    const object = new THREE.Mesh(new THREE.BoxGeometry(1, height, .6), material);
+    object.userData.role = "glass";
+    object.position.y = y;
+    return object;
+  };
+  const base = half(2, 0, optical);
+  const cap = half(1, 1.55, optical);
+  const seat = half(.2, 1.025, optical.clone());
+  seat.name = "clear neck seat";
+  prepareBottleMaterials(new THREE.Group().add(base, cap, seat));
+  assert.notEqual(base.material, cap.material);
+  for (const [shell, plane] of [[base, 1], [cap, -.5]]) {
+    assert.equal(shell.material.transmission, 1);
+    assert.equal(shell.material.side, THREE.DoubleSide);
+    const shader = { ...THREE.ShaderLib.physical, uniforms: {} };
+    shell.material.onBeforeCompile(shader);
+    assert.equal(shader.uniforms.bottleJoin.value.x, plane);
+    assert.match(shader.fragmentShader, /material\.thickness = thickness \* \(1\. - \.82 \* joinFace\)/);
+  }
+  const bounds = new THREE.Box3().setFromObject(seat);
+  assert.ok(bounds.min.y > 1 && bounds.max.y < 1.05);
+  assert.equal(seat.material.side, THREE.FrontSide);
+  assert.equal(seat.material.clearcoat, 0);
+});

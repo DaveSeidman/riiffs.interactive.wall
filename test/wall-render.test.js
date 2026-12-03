@@ -12,17 +12,12 @@ test("the full-bleed plate preserves each physical wall width and reserves the p
   assert.deepEqual(panels.filter(panel => panel.pulseProduct).map(panel => panel.panel), ["left"]);
 });
 
-test("the export pose choreography drives Blush flow and leaves prerecorded Pulse ambient", () => {
+test("prerecorded walls use ambient motion without injecting simulated poses", () => {
   const engine = {
-    time: 8,
-    wall: { width: 8 },
-    sim: { positions: [{ id: 1 }, { id: 2 }], raised: {} },
+    sim: { count: 2, motion: "crowd" },
   };
-  choreographWall(engine, WALL_RENDERS.column, "pulse");
-  assert.equal(engine.sim.count, 0);
-  choreographWall(engine, WALL_RENDERS.column, "blush");
-  assert.equal(engine.sim.count, 2);
-  assert.ok(engine.sim.positions.every(person => Number.isFinite(person.x) && person.distance > 0));
+  choreographWall(engine);
+  assert.deepEqual(engine.sim, { count: 0, motion: "manual" });
 });
 
 test("wide Pulse uses the reviewed layout and keeps the bottle clear of the logo guides", () => {

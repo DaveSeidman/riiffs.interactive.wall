@@ -204,7 +204,7 @@ function EclipseBodies({ engine, plate }) {
         body.scale.setScalar(target.radius * pixel * depthScale(z));
       }
       const orbit = t * 2 * Math.PI / plate.pulseSweep.loopSeconds;
-      sun.current.rotation.set(.23 + Math.sin(orbit * 2) * .08, orbit * 6, .38, 'ZXY');
+      sun.current.rotation.set(.23 + Math.sin(orbit * 2) * .08, orbit * 3, .38, 'ZXY');
       moon.current.rotation.set(.12 * Math.sin(orbit), orbit, .15 * Math.cos(orbit * 2));
       moonUniforms.uSunOffset.value = Math.tanh((cracked.x - silhouette.x) / 200);
       return;
