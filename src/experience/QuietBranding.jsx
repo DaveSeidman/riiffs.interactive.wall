@@ -42,7 +42,7 @@ function Branding({engine,mode}){
   root.current.visible=Boolean(m.slot)&&m.alpha>0;
   root.current.userData.slot=m.slot;
   if(m.slot){const depth=depthScale(7);root.current.position.set(m.slot.x*depth,m.slot.y*depth,7);root.current.scale.setScalar(depth*(m.slot.hw/.48));}
-  const opacity=(m.opacity??0)*(mode==='blush'?.45:.16);
+  const opacity=(m.opacity??0)*(mode==='blush'?.82:.48);
   logo.current.material.uniforms.opacity.value=opacity;
   lunar.current.material.opacity=(m.opacity??0)*(mode==='blush'?.65:.22);
  });

@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Lunar Wall Controls</title>
+    <style>
+      :root { color-scheme: dark; font: 100% system-ui, sans-serif; }
+      body { margin: 0; min-height: 100svh; display: grid; place-items: center; background: #100e1b; }
+      main { width: min(30rem, calc(100% - 3rem)); }
+      h1 { font-size: 1.5rem; margin: 0 0 1rem; }
+      .buttons { display: grid; grid-template-columns: repeat(2, 1fr); gap: .75rem; }
+      button {
+        min-height: 5rem; border: 0; border-radius: .65rem; cursor: pointer;
+        font: inherit; font-weight: 700; font-size: 1.2rem; color: #100e1b;
+      }
+      button[value="pulse"] { background: #a9b7ff; }
+      button[value="blush"] { background: #ffb7d4; }
+      button:focus-visible { outline: 3px solid white; outline-offset: 4px; }
+      button:disabled { cursor: wait; opacity: .65; }
+      #status { min-height: 1.5em; color: #dfd8ef; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Lunar Wall</h1>
+      <div class="buttons">
+        <button type="button" value="pulse">Pulse</button>
+        <button type="button" value="blush">Blush</button>
+      </div>
+      <p id="status" role="status"></p>
+    </main>
+    <script>
+      const buttons = document.querySelectorAll("button");
+      const status = document.querySelector("#status");
+
+      for (const button of buttons) {
+        button.addEventListener("click", async () => {
+          for (const control of buttons) control.disabled = true;
+          status.textContent = `Sending ${button.textContent}…`;
+          try {
+            const response = await fetch(`/cue/${button.value}`, {
+              cache: "no-store",
+              signal: AbortSignal.timeout(5000),
+            });
+            if (response.status !== 202) throw new Error(`HTTP ${response.status}`);
+            status.textContent = `${button.textContent} cue accepted.`;
+          } catch {
+            status.textContent = "Couldn’t send the cue. Try again.";
+          } finally {
+            for (const control of buttons) control.disabled = false;
+            button.focus();
+          }
+        });
+      }
+    </script>
+  </body>
+</html>

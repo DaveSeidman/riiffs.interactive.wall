@@ -750,20 +750,19 @@ function ensurePoseAll() {
 
 // ---------------------------------------------------------------- auto-align
 
-let align = null; // { i, pairs, until, lastMsg }
+let align = null; // { ref, tgt, pairs, until, lastMsg }
 
-function startAlign(i) {
-  if (!cams[0].latest || !cams[i].latest) {
-    setStatus(`${cams[0].name} and ${cams[i].name} both need to be running with pose on to align.`, true);
+function startAlign(ref, tgt) {
+  if (!ref.latest || !tgt.latest) {
+    setStatus(`${ref.name} and ${tgt.name} both need to be running with pose on to align.`, true);
     return;
   }
-  align = { i, pairs: [], until: performance.now() + 10000, lastMsg: 0 };
-  setStatus(`Aligning ${cams[i].name} to ${cams[0].name}: have ONE person walk around where both see them…`);
+  align = { ref, tgt, pairs: [], until: performance.now() + 10000, lastMsg: 0 };
+  setStatus(`Aligning ${tgt.name} to ${ref.name}: have ONE person walk around where both see them…`);
 }
 
 function collectAlign(now) {
-  const ref = cams[0];
-  const tgt = cams[align.i];
+  const { ref, tgt } = align;
   const fresh = (c) => c.latest && now - c.latest.t < 100;
   if (fresh(ref) && fresh(tgt)) {
     const a = ref.latest.people.filter((p) => p.center);
@@ -794,7 +793,7 @@ function collectAlign(now) {
   tgt.save();
   bumpControls();
   setStatus(
-    `${tgt.name} aligned from ${pairs.length} samples: yaw ${r.yaw.toFixed(1)}°, offset x ${r.x.toFixed(2)} y ${r.y.toFixed(2)} z ${r.z.toFixed(2)} m, fit error ${(r.rms * 100).toFixed(0)} cm`,
+    `${tgt.name} aligned to ${ref.name} from ${pairs.length} samples: yaw ${r.yaw.toFixed(1)}°, offset x ${r.x.toFixed(2)} y ${r.y.toFixed(2)} z ${r.z.toFixed(2)} m, fit error ${(r.rms * 100).toFixed(0)} cm`,
   );
 }
 
@@ -1183,7 +1182,11 @@ function CamFolder({ cam, rev }) {
       bumpControls();
     },
   };
-  if (cam.index > 0) placeOpts[`auto-align to ${cams[0].name}`] = () => startAlign(cam.index);
+  if (cam.index > 0) {
+    for (const ref of cams) {
+      if (ref !== cam) placeOpts[`auto-align to ${ref.name}`] = () => startAlign(ref, cam);
+    }
+  }
 
   const [, set] = useControls(
     `${cam.name} (:${cam.port})`,

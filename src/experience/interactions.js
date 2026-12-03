@@ -38,6 +38,7 @@ const ease = (t) => {
   return t * t * (3 - 2 * t);
 };
 const mix = (a, b, t) => a + (b - a) * t;
+const BOTTLE_TRAVEL_RATE = 0.65;
 const distance3 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 
 /** Pose only establishes an offered wrist; it cannot establish palm orientation. */
@@ -306,7 +307,7 @@ export class InteractionSystem {
   ambientTarget(index, people, wall) {
     const side = index ? 1 : -1;
     let x = side * wall.width * 0.29,
-      y = 0.06 + Math.sin(this.time * 0.65 + index * 2) * 0.1;
+      y = 0.06 + Math.sin(this.time * BOTTLE_TRAVEL_RATE * 0.65 + index * 2) * 0.1;
     if (people.length && this.config.ambient) {
       const bottle=this.bottles[index];
       const eligible=people.filter(p=>bodyWallDistance(p,wall)<=Math.min(wall.far,2.2));
@@ -325,7 +326,7 @@ export class InteractionSystem {
       if (shoulder?.p3) {
         const p = projectJoint(shoulder.p3, wall);
         x = p.x + side * 0.6;
-        y = p.y + 0.13 + Math.sin(this.time * 0.7 + index) * 0.07;
+        y = p.y + 0.13 + Math.sin(this.time * BOTTLE_TRAVEL_RATE * 0.7 + index) * 0.07;
       }
     }
     return {
@@ -345,7 +346,7 @@ export class InteractionSystem {
         from: { x: b.x, y: b.y, z: b.z },
         progress: 0,
         side: b.product ? 1 : -1,
-        duration: 9.5 + b.product * 1.3,
+        duration: 10.5 + b.product * 1.3,
       };
     Object.assign(b, {
       phase: "retreat",
@@ -368,7 +369,7 @@ export class InteractionSystem {
       else if (b.phase === "emerge")
         flight.progress = Math.max(
           0,
-          flight.progress - dt / (4.5 + b.product * 0.5),
+          flight.progress - dt / (5 + b.product * 0.5),
         );
       const pose = retreatPose(
         flight,
@@ -418,15 +419,16 @@ export class InteractionSystem {
         }
       : home;
     if (b.phase === "ambient") {
-      smoothMotion(b,'ambientVx',clamp((home.x-b.x)*.55,-.24,.24),dt,1.6);
-      smoothMotion(b,'ambientVy',clamp((home.y-b.y)*.55,-.14,.14),dt,1.6);
+      smoothMotion(b,'ambientVx',BOTTLE_TRAVEL_RATE*clamp((home.x-b.x)*.55,-.24,.24),dt,1.6);
+      smoothMotion(b,'ambientVy',BOTTLE_TRAVEL_RATE*clamp((home.y-b.y)*.55,-.14,.14),dt,1.6);
       b.x+=b.ambientVx*dt;b.y+=b.ambientVy*dt;
       smoothMotion(b,'scale',1,dt,1.4);
     } else if (b.phase === "attract") {
-      b.vx += ((target.x - b.x) * 12 - b.vx * 5.5) * dt;
-      b.vy += ((target.y - b.y) * 12 - b.vy * 5.5) * dt;
-      b.x += b.vx * dt;
-      b.y += b.vy * dt;
+      const travelDt = dt * BOTTLE_TRAVEL_RATE;
+      b.vx += ((target.x - b.x) * 12 - b.vx * 5.5) * travelDt;
+      b.vy += ((target.y - b.y) * 12 - b.vy * 5.5) * travelDt;
+      b.x += b.vx * travelDt;
+      b.y += b.vy * travelDt;
       b.scale = mix(b.scale, 0.86, 1 - Math.exp(-dt * 3));
     } else if (b.phase === "arrive") {
       const t = ease(b.phaseTime / 1.25);

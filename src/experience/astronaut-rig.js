@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { smoothMotion } from './smooth-motion.js';
+import { depthScale, worldToScreen } from './scene-space.js';
 
 // Bone aiming preserves the imported rest-frame twist. glTF sanitizes .L/.R to L/R.
 export class AstronautSwimmer {
@@ -30,7 +31,7 @@ export class AstronautSwimmer {
     this.fitAge+=dt;
     if(this.fitAge>=.2) {
       root.updateMatrixWorld(true);
-      let low=Infinity,high=-Infinity;
+      let left=Infinity,right=-Infinity,low=Infinity,high=-Infinity;
       for(const mesh of this.meshes) {
         mesh.skeleton.update();
         const positions=mesh.geometry.attributes.position;
@@ -38,11 +39,15 @@ export class AstronautSwimmer {
         for(let i=0;i<positions.count;i+=8) {
           this.sample.fromBufferAttribute(positions,i);
           mesh.applyBoneTransform(i,this.sample).applyMatrix4(mesh.matrixWorld);
-          const y=this.sample.y*8/(10-this.sample.z);
+          const depth=depthScale(this.sample.z);
+          const x=this.sample.x/depth, y=this.sample.y/depth;
+          left=Math.min(left,x); right=Math.max(right,x);
           low=Math.min(low,y); high=Math.max(high,y);
         }
       }
       this.desiredCorrection=this.depthCorrection*(high-low)/motion.height;
+      const center=worldToScreen(root.position);
+      this.screenExtents={left:left-center.x,right:right-center.x,bottom:low-center.y,top:high-center.y};
       this.fitAge=0;
     }
     smoothMotion(this,'depthCorrection',this.desiredCorrection,dt,3);

@@ -3,7 +3,7 @@ import {useLoader,useFrame,useThree} from '@react-three/fiber';
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {ProductBottle} from './InteractionScene.jsx';
-import {prepareBlushBottleMaterials,prepareBottleMaterials} from './bottle-materials.js';
+import {conformBottleLabels,prepareBlushBottleMaterials,prepareBottleMaterials} from './bottle-materials.js';
 import {QuietBranding} from './quiet-branding.js';
 import {ProductFloor,PRODUCT_FLOOR_FRACTION} from './product-floor.js';
 import {blushBottleFraming,CAMERA_Z,depthScale,screenToWorld} from './scene-space.js';
@@ -33,6 +33,7 @@ function Hero({engine,mode,reflectionMap,extra=0,plate}){
   const clone=gltf.scene.clone(true);
   clone.traverse(o=>{if(o.isMesh)o.material=Array.isArray(o.material)?o.material.map(m=>m.clone()):o.material.clone();});
   prepareBottleMaterials(clone);
+  conformBottleLabels(clone);
   if(mode==='blush')prepareBlushBottleMaterials(clone);
   const box=new THREE.Box3().setFromObject(clone),center=box.getCenter(new THREE.Vector3());
   const scale=(extra ? .62 : .88)/box.getSize(new THREE.Vector3()).y;

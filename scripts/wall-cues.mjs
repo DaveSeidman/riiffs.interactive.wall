@@ -1,5 +1,6 @@
 import { createServer } from "node:http";
 import { timingSafeEqual } from "node:crypto";
+import { readFileSync } from "node:fs";
 
 export function wallCues({ token, host = "0.0.0.0", port = 8781, settings }) {
   return {
@@ -21,8 +22,14 @@ export function wallCues({ token, host = "0.0.0.0", port = 8781, settings }) {
       vite.ws.on("lunar:mode-cue:set", cue);
       if (!token) return;
 
+      const controls = readFileSync(new URL("./wall-controls.html", import.meta.url));
       const expected = Buffer.from(`Bearer ${token}`);
       const server = createServer({ requestTimeout: 5000, headersTimeout: 5000 }, (req, res) => {
+        if ((req.method === "GET" || req.method === "HEAD") && req.url === "/") {
+          res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+          res.end(controls);
+          return;
+        }
         const mode = { "/cue/pulse": "pulse", "/cue/blush": "blush" }[req.url];
         if (mode !== "pulse" && mode !== "blush") {
           res.writeHead(404).end();
