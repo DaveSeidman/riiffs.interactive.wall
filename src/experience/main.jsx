@@ -1069,7 +1069,7 @@ function App() {
                   label="Body count"
                   value={engine.sim.count}
                   min={0}
-                  max={6}
+                  max={engine.sim.positions.length}
                   step={1}
                   onChange={(v) => {
                     engine.sim.count = v;

@@ -1,5 +1,5 @@
 import { integrateSmoothMotion } from "./smooth-motion.js";
-import { cleanPeople, DEFAULT_WALL, makePerson } from "./body.js";
+import { cleanPeople, DEFAULT_WALL, makePerson, MAX_TRACKED_PEOPLE } from "./body.js";
 import { InteractionSystem } from "./interactions.js";
 import { SkeletonFlow } from "./fluid-motion.js";
 import { advanceSkyAngle, skyView } from "./sky.js";
@@ -25,7 +25,7 @@ export function validateClip(clip) {
     if (!Number.isFinite(f.time) || f.time < 0 || f.time <= last)
       throw new Error("Frame timestamps must increase.");
     last = f.time;
-    return { time: f.time, people: cleanPeople(f.people) };
+    return { time: f.time, people: cleanPeople(f.people, MAX_TRACKED_PEOPLE) };
   });
   const offset = frames[0].time;
   for (const f of frames) f.time -= offset;
@@ -112,6 +112,12 @@ export class ExperienceEngine {
         { x: -2.8, distance: 1.4 },
         { x: 2.8, distance: 1.4 },
         { x: 0.7, distance: 2 },
+        { x: -2.35, distance: 0.82 },
+        { x: 2.35, distance: 0.92 },
+        { x: -1, distance: 1.04 },
+        { x: 1, distance: 1.08 },
+        { x: -.35, distance: 1.22 },
+        { x: .35, distance: 1.30 },
       ].map((p, i) => ({ ...p, id: i + 1 })),
     };
     this.livePeople = [];
@@ -134,7 +140,7 @@ export class ExperienceEngine {
     if (data?.version !== 1 || data.type !== "frame" || (data.source ?? "live") !== this.source)
       return;
     try {
-      this.livePeople = cleanPeople(data.people);
+      this.livePeople = cleanPeople(data.people, MAX_TRACKED_PEOPLE);
       this.liveCameraCount = Number.isSafeInteger(data.cameraCount)
         ? data.cameraCount
         : this.livePeople.length ? 1 : 0;
@@ -179,7 +185,7 @@ export class ExperienceEngine {
     this.recording = null;
     return clip;
   }
-  step(dt, now = performance.now()) {
+  step(dt, now = performance.now(), astronautBounds = null) {
     this.frames++;
     this.fpsTime += dt;
     if (this.fpsTime >= 0.5) {
@@ -250,6 +256,7 @@ export class ExperienceEngine {
     this.visitorBottles.update(
       this.people, this.wall, this.paused ? 0 : dt,
       this.source === "kinect" ? this.kinectOutputFraming : null,
+      astronautBounds,
     );
     this.skyView = skyView(this.skyTravel, this.wall, this.interactions.moon);
     if (

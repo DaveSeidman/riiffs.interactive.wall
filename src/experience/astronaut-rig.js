@@ -71,6 +71,18 @@ export class AstronautSwimmer {
           this.aim(name,this.target.clone().sub(this.position),reach*.72);
         }
       }
+      if (motion.gestureSide === side && motion.wave > .001) {
+        this.aim('upper_arm'+side,world(sign*.82,.43,.34),motion.wave);
+        this.aim('forearm'+side,world(sign*(.16+.48*motion.waveSwing),.94,.26),motion.wave);
+      }
+      if (motion.gestureSide === side && motion.point > .001 && motion.gestureTarget) {
+        const { x, y } = motion.gestureTarget;
+        this.target.set(x*motion.depthScale,(y+.12)*motion.depthScale,root.position.z+1.05);
+        this.bones.get('upper_arm'+side).bone.getWorldPosition(this.position);
+        const direction = this.target.clone().sub(this.position);
+        // Align the elbow and hand in the same direction for a clear held point.
+        for (const limb of ['upper_arm','forearm','hand']) this.aim(limb+side,direction,motion.point);
+      }
       this.aim('thigh'+side,world(sign*.12,-.92,-.26+.08*Math.sin(cycle*1.05+sign)));
       this.aim('shin'+side,world(sign*.09,-.78,-.62+.10*Math.sin(cycle*1.05+sign+.7)));
     }

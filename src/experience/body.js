@@ -16,6 +16,7 @@ export const BONES = [
   [26, 28],
 ];
 export const MAX_PEOPLE = 6;
+export const MAX_TRACKED_PEOPLE = 12;
 export const DEFAULT_WALL = {
   x: 0,
   y: 0,
@@ -93,9 +94,9 @@ export function makePerson(id, x, distance, t, wall, gesture = "walk") {
   return { id, joints, center: joints[23].p3, cams: [] };
 }
 
-export function cleanPeople(people) {
-  if (!Array.isArray(people) || people.length > MAX_PEOPLE)
-    throw new Error("Expected up to six people.");
+export function cleanPeople(people, limit = MAX_PEOPLE) {
+  if (!Array.isArray(people) || people.length > limit)
+    throw new Error(limit === MAX_PEOPLE ? "Expected up to six people." : `Expected up to ${limit} people.`);
   return people.map((p) => {
     if (
       !Number.isSafeInteger(p.id) ||

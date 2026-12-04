@@ -1,4 +1,4 @@
-import { MAX_PEOPLE } from "../experience/body.js";
+import { MAX_TRACKED_PEOPLE } from "../experience/body.js";
 
 export function kinectPoseFrame(data) {
   if (!Array.isArray(data?.people) || !Array.isArray(data.cams) || !Number.isFinite(data.t))
@@ -14,7 +14,7 @@ export function kinectPoseFrame(data) {
       return { p3: { x, y, z }, vis };
     });
     people.push({ id: person.id, joints, cams: person.cams });
-    if (people.length === MAX_PEOPLE) break;
+    if (people.length === MAX_TRACKED_PEOPLE) break;
   }
   return { version: 1, type: "frame", source: "kinect", cameraCount: data.cams.length, time: data.t, people };
 }

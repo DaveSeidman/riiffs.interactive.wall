@@ -7,7 +7,7 @@ import { verticalFov, depthScale, screenToWorld, worldToScreen, ASTRONAUT_BACK_Z
 import { AstronautMotion } from './astronaut-motion.js';
 import { AstronautSwimmer } from './astronaut-rig.js';
 import { AstronautAttitude } from './astronaut-attitude.js';
-import { prepareAstronautMaterial } from './astronaut-materials.js';
+import { addPulseVisorInterior, prepareAstronautMaterial } from './astronaut-materials.js';
 import AstronautVapor from './AstronautVapor.jsx';
 import { lavaPlanetGeometry, lavaPlanetSiteTexture } from './lava-planet-geometry.js';
 import { EclipseMotion, ECLIPSE_RADIUS_FRACTION } from './eclipse-motion.js';
@@ -33,17 +33,29 @@ function AstronautModel({ engine, screenBounds }) {
         ? object.material.map(prepareAstronautMaterial)
         : prepareAstronautMaterial(object.material);
     });
+    addPulseVisorInterior(scene);
     return scene;
   },[gltf]);
-  useEffect(()=>()=>model.traverse(o=>{if(o.isMesh)(Array.isArray(o.material)?o.material:[o.material]).forEach(m=>m.dispose());}),[model]);
-  const suitMaterials=useMemo(()=>{const materials=new Set();model.traverse(o=>{if(o.isMesh)(Array.isArray(o.material)?o.material:[o.material]).forEach(m=>materials.add(m));});return [...materials];},[model]);
+  useEffect(()=>()=>model.traverse(o=>{
+    if(!o.isMesh)return;
+    for(const material of [o.material].flat()) material.dispose();
+    if(o.geometry.userData.astronautAccessory)o.geometry.dispose();
+  }),[model]);
+  const suitLights=useMemo(()=>{
+    const uniforms=new Set();
+    model.traverse(o=>{if(o.isMesh)for(const material of [o.material].flat()){
+      if(material.userData.depthLight)uniforms.add(material.userData.depthLight);
+    }});
+    return [...uniforms];
+  },[model]);
   const swimmer=useMemo(()=>new AstronautSwimmer(model),[model]);
   useFrame((_,dt)=>{
-    const m=motion.update(engine.people,engine.wall,dt,engine.paused);
+    const framing = engine.source === 'kinect' ? engine.kinectOutputFraming : null;
+    const m=motion.update(engine.people,engine.wall,dt,engine.paused,framing);
     const near=THREE.MathUtils.clamp((m.height-.55)/(1.8288-.55),0,1);
     const illumination=.22+.78*near*near*(3-2*near);
     root.current.visible=true;
-    suitMaterials.forEach(material=>{material.userData.depthLight.value=illumination;});
+    suitLights.forEach(light=>{light.value=illumination;});
     const t=m.time, depth=Math.min((m.depthScale ?? 2)*swimmer.depthCorrection,depthScale(ASTRONAUT_BACK_Z));
     const z=10-8*depth;
     root.current.position.set(
@@ -56,13 +68,20 @@ function AstronautModel({ engine, screenBounds }) {
     swimmer.fitScreenHeight(root.current,m,engine.paused?0:Math.min(dt,.05));
     const center=worldToScreen(root.current.position);
     const extents=swimmer.screenExtents;
-    if (extents) screenBounds.current={
-      left:center.x+extents.left, right:center.x+extents.right,
-      bottom:center.y+extents.bottom, top:center.y+extents.top,
-    };
+    if (extents) {
+      const leadX=m.vx*1.35, leadY=m.vy*1.35, padding=.10+near*.10;
+      screenBounds.current={
+        left:center.x+extents.left+Math.min(0,leadX)-padding,
+        right:center.x+extents.right+Math.max(0,leadX)+padding,
+        bottom:center.y+extents.bottom+Math.min(0,leadY)-padding,
+        top:center.y+extents.top+Math.max(0,leadY)+padding,
+      };
+    }
     root.current.userData.focusTarget=swimmer.bones.get("head")?.bone;
+    root.current.userData.focusFeet=[swimmer.bones.get("footL")?.bone,swimmer.bones.get("footR")?.bone];
     root.current.userData.focusNear=near;
-    root.current.userData.astronaut={targetId:m.targetId,trackingSeconds:m.attention,apparentHeight:m.height,phase:m.phase};
+    root.current.userData.astronaut={targetId:m.targetId,trackingSeconds:m.attention,apparentHeight:m.height,
+      phase:m.phase,waving:m.wave>.15,pointing:m.point>.15};
   }, -.2);
   useEffect(()=>()=>{screenBounds.current=null;},[screenBounds]);
   return <><group ref={root} name="SwimmingAstronaut"><primitive object={model}/></group><AstronautVapor root={root} motion={motion} engine={engine}/></>;
@@ -74,16 +93,33 @@ export function Astronaut({engine,screenBounds}) {
 // The bodies are true opaque spheres. Only the surrounding corona uses a billboard.
 const eclipseVertex = `varying vec2 vUv;
 void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`;
+const eclipseProjection = `
+uniform float uFlattenPerspective;
+vec4 globeClipPosition(vec4 viewPosition) {
+ vec4 clip=projectionMatrix*viewPosition;
+ if(uFlattenPerspective>0.){
+   // The globe uses its centre depth for framing and its surface depth for occlusion.
+   float centerW=(projectionMatrix*modelViewMatrix[3]).w;
+   clip.xy*=mix(1.,clip.w/centerW,uFlattenPerspective);
+ }
+ return clip;
+}
+vec3 globeView(vec3 viewPosition) {
+ return mix(normalize(-viewPosition),vec3(0.,0.,1.),uFlattenPerspective);
+}
+`;
 export const planetVertex = `
+${eclipseProjection}
 varying vec3 vGlobe,vView;
 varying mat3 vViewRotation;
 void main(){
  vGlobe=position;
  vViewRotation=mat3(normalize(modelViewMatrix[0].xyz),normalize(modelViewMatrix[1].xyz),normalize(modelViewMatrix[2].xyz));
- vec4 mv=modelViewMatrix*vec4(position,1.);vView=-mv.xyz;gl_Position=projectionMatrix*mv;
+ vec4 mv=modelViewMatrix*vec4(position,1.);vView=globeView(mv.xyz);gl_Position=globeClipPosition(mv);
 }`;
 export const planetFragment = `
 uniform sampler2D uSites;
+uniform float uDepthSoftness;
 varying vec3 vGlobe,vView;
 varying mat3 vViewRotation;
 vec2 crackField(vec3 globe,out vec3 gradient){
@@ -114,8 +150,10 @@ void main(){
  vec3 normal=normalize(vViewRotation*(globe-tangentSlope*heightSlope*.78));
  vec3 key=normalize(mat3(viewMatrix)*vec3(-.6,.85,.6));
  float diffuse=max(0.,dot(normal,key)),rim=pow(1.-max(0.,dot(normal,view)),3.);
- float aa=max(fwidth(edge),.004);
- float fissure=1.-smoothstep(.025-aa,.075+aa,edge);
+ // Focus on the near face and soften the fissures as the globe curves away.
+ float defocus=uDepthSoftness*(1.-smoothstep(.18,.86,dot(vViewRotation*globe,view)));
+ float aa=max(fwidth(edge),.004)+defocus*.023;
+ float fissure=(1.-smoothstep(.025-aa,.075+aa,edge))*(1.-defocus*.17);
  float bevelGlow=exp(-edge*24.);
  // Attenuate texture frequencies smaller than a screen pixel. Unfiltered grain
  // flickers as the raised plates rotate and bloom magnifies those highlights.
@@ -125,7 +163,7 @@ void main(){
  float grain=.5+.5*grainWave.x*grainWave.y*grainWave.z;
  vec3 crust=mix(vec3(.006,.008,.018),vec3(.045,.028,.085),rock);
  crust*=.24+diffuse*1.5;crust+=vec3(.15,.11,.33)*pow(diffuse,5.)*.5;
- crust*=.85+grain*.15;
+ crust*=.925+(grain-.5)*.15*(1.-defocus*.84);
  float gradient=clamp(globe.x*.38+globe.y*.28+.5,0.,1.);
  vec3 lava=mix(vec3(.18,.06,1.),vec3(1.,.025,.3),smoothstep(0.,.55,gradient));
  lava=mix(lava,vec3(1.,.42,.025),smoothstep(.4,1.,gradient));
@@ -137,14 +175,15 @@ void main(){
  gl_FragColor=vec4(color,1.);
 }`;
 export const moonVertex = `
+${eclipseProjection}
 varying vec3 vNormal,vView;
 varying vec2 vMoonUv;
 void main(){
  vNormal=normalize(normalMatrix*normal);
  vMoonUv=uv;
  vec4 mv=modelViewMatrix*vec4(position,1.);
- vView=-mv.xyz;
- gl_Position=projectionMatrix*mv;
+ vView=globeView(mv.xyz);
+ gl_Position=globeClipPosition(mv);
 }`;
 export const moonFragment = `
 uniform float uSunOffset;
@@ -174,6 +213,7 @@ void main(){
 }`;
 const eclipseFragment = `
 uniform float time;
+uniform float uLockStrength;
 uniform vec2 uWall,uSun,uMoon;
 uniform float uRadius;
 varying vec2 vUv;
@@ -199,14 +239,15 @@ void main(){
  // Angular noise stretches the corona outward into soft, irregular streamers.
  float rays=noise(vec2(cos(angle)*8.,sin(angle)*8.)+time*.018);
  rays=.55*rays+.3*noise(vec2(angle*31.,r*2.-time*.03));
- float outside=max(0.,r-radius);
+ float ripple=uLockStrength*(.014*sin(angle*19.-time*2.1)+.009*sin(angle*33.+time*1.45));
+ float outside=max(0.,r-radius-ripple);
  float corona=exp(-outside*(7.+rays*9.))*(.18+rays*.65);
  corona*=smoothstep(radius-.008,radius+.014,r)*(1.-mask);
  float rim=exp(-abs(r-radius)*150.)*(1.-mask*.94);
  float beads=pow(.5+.5*sin(angle*47.+noise(p*35.)*3.),12.);
  float contact=exp(-abs(m-.855)*95.)*exp(-abs(r-radius)*80.);
  float diamond=contact*(1.-alignment)*2.;
- vec3 light=tint*corona*(.14+alignment*2.8);
+ vec3 light=tint*corona*(.14+alignment*2.8+uLockStrength*1.6);
  light+=mix(tint,vec3(.8,.85,1.),.6)*(rim*(.08+alignment*1.7)+diamond);
  light+=red*beads*rim*alignment*.38;
  vec3 color=light;
@@ -221,15 +262,19 @@ function EclipseBodies({ engine, plate, astronautBounds }) {
   const corona=useRef(),sun=useRef(),moon=useRef();
   const moonHeight=useLoader(THREE.TextureLoader,`${import.meta.env.BASE_URL}textures/moon-height.jpg`);
   const motion=useMemo(()=>new EclipseMotion(),[]);
-  const uniforms=useMemo(()=>({time:{value:0},uWall:{value:new THREE.Vector2()},
+  const uniforms=useMemo(()=>({time:{value:0},uLockStrength:{value:0},uWall:{value:new THREE.Vector2()},
     uSun:{value:new THREE.Vector2()},uMoon:{value:new THREE.Vector2()},uRadius:{value:1}}),[]);
   const planetGeometry=useMemo(()=>lavaPlanetGeometry(),[]);
   useEffect(()=>()=>planetGeometry.dispose(),[planetGeometry]);
-  const planetUniforms=useMemo(()=>({uSites:{value:lavaPlanetSiteTexture()}}),[]);
-  const moonUniforms=useMemo(()=>({uSunOffset:{value:0},uMoonHeight:{value:moonHeight}}),[moonHeight]);
+  const flattenPerspective = plate ? 0 : .94;
+  const planetUniforms=useMemo(()=>({uSites:{value:lavaPlanetSiteTexture()},
+    uDepthSoftness:{value:plate ? 0 : 1},
+    uFlattenPerspective:{value:flattenPerspective}}),[flattenPerspective]);
+  const moonUniforms=useMemo(()=>({uSunOffset:{value:0},uMoonHeight:{value:moonHeight},
+    uFlattenPerspective:{value:flattenPerspective}}),[moonHeight,flattenPerspective]);
   useFrame((_,dt)=>{
     const { width, height } = engine.wall;
-    let sunCenter, moonCenter, radius, time;
+    let sunCenter, moonCenter, radius, time, lock=0;
     if (plate) {
       time = engine.skyTime;
       const { sun: cracked, moon: silhouette } = widePulseMoons(time, plate);
@@ -243,20 +288,23 @@ function EclipseBodies({ engine, plate, astronautBounds }) {
     } else {
       const framing = engine.source === 'kinect' ? engine.kinectOutputFraming : null;
       const m = motion.update(engine.people, engine.wall, dt, engine.paused, framing, astronautBounds?.current);
-      sunCenter = m.sun;
-      moonCenter = m.moon;
+      lock = m.lock;
+      const centerX = (m.sun.x + m.moon.x) * .5;
+      sunCenter = { x: THREE.MathUtils.lerp(m.sun.x, centerX, lock), y: m.sun.y };
+      moonCenter = { x: THREE.MathUtils.lerp(m.moon.x, centerX, lock), y: m.moon.y };
       radius = height * ECLIPSE_RADIUS_FRACTION;
       time = m.time;
       // Angular velocity gently ramps up from rest.
       const spin = time - 2 * (1 - Math.exp(-time / 2));
       sun.current.rotation.set(.23, spin * .17, .38, 'ZXY');
       moon.current.rotation.set(spin * .009, spin * .012, 0);
-      sun.current.userData.eclipse = { controlled: m.controlled, alignment: m.alignment };
+      sun.current.userData.eclipse = { controlled: m.controlled, alignment: m.alignment, lock };
     }
     // Match the raised crust, rather than the old unit-sphere silhouette.
     const outerRadius=radius*1.08;
     const coronaUniforms = corona.current.material.uniforms;
     coronaUniforms.time.value = time;
+    coronaUniforms.uLockStrength.value = lock;
     coronaUniforms.uWall.value.set(width, height);
     coronaUniforms.uSun.value.set(sunCenter.x, sunCenter.y);
     coronaUniforms.uMoon.value.set(moonCenter.x, moonCenter.y);

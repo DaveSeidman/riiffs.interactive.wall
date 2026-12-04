@@ -4,25 +4,29 @@ import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 // Isolate the translucent fibers so their bokeh spills over the background without
 // blurring the fluid or letting a feather's depth mask hide other scene objects.
 export class FeatherDepthOfField extends Pass {
-  constructor(scene,camera,{layer=1,isolateEnvironment=true,focus=8,aperture=16,maxBlur=26,occlude=false,additive=false,colorRetention=0,foregroundBlur=1,focusRange=0}={}) {
+  constructor(scene,camera,{layer=1,isolateEnvironment=true,focus=8,aperture=16,maxBlur=26,occlude=false,additive=false,colorRetention=0,foregroundBlur=1,focusRange=0,depthRange=[.1,100]}={}) {
     super();this.scene=scene;this.camera=camera;this.layer=layer;this.isolateEnvironment=isolateEnvironment;
     this.target=new THREE.WebGLRenderTarget(1,1,{type:THREE.HalfFloatType});
     this.target.depthTexture=new THREE.DepthTexture(1,1,THREE.UnsignedIntType);
     this.depthMaterial=new THREE.MeshDepthMaterial({side:THREE.DoubleSide,colorWrite:false});
     this.material=new THREE.ShaderMaterial({
       depthTest:false,depthWrite:false,
-      uniforms:{foregroundBlur:{value:foregroundBlur},focusRange:{value:focusRange},colorRetention:{value:colorRetention},additive:{value:additive},focus:{value:focus},aperture:{value:aperture},maxBlur:{value:maxBlur},occlude:{value:occlude},tSceneDepth:{value:null},tDiffuse:{value:null},tFeather:{value:this.target.texture},tDepth:{value:this.target.depthTexture},resolution:{value:new THREE.Vector2(3840,1080)}},
+      uniforms:{depthRange:{value:new THREE.Vector2(...depthRange)},focusLine:{value:new THREE.Vector4()},footBlur:{value:0},foregroundBlur:{value:foregroundBlur},focusRange:{value:focusRange},colorRetention:{value:colorRetention},additive:{value:additive},focus:{value:focus},aperture:{value:aperture},maxBlur:{value:maxBlur},occlude:{value:occlude},tSceneDepth:{value:null},tDiffuse:{value:null},tFeather:{value:this.target.texture},tDepth:{value:this.target.depthTexture},resolution:{value:new THREE.Vector2(3840,1080)}},
       vertexShader:'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}',
       fragmentShader:`
         uniform sampler2D tDiffuse,tFeather,tDepth,tSceneDepth;
         uniform float focus,aperture,maxBlur,colorRetention,foregroundBlur,focusRange;uniform bool occlude,additive;
-        uniform vec2 resolution;varying vec2 vUv;
+        uniform vec4 focusLine;
+        uniform float footBlur;
+        uniform vec2 resolution,depthRange;varying vec2 vUv;
         float coc(vec2 uv){
           float d=texture2D(tDepth,uv).r;
           if(d>.99999)return 0.;
-          float distance=.1*100./(100.-d*(100.-.1));
+          float distance=depthRange.x*depthRange.y/(depthRange.y-d*(depthRange.y-depthRange.x));
           float defocus=max(0.,abs(distance-focus)-focusRange)/distance;
-          return clamp(defocus*aperture*(distance<focus?foregroundBlur:1.),0.,maxBlur);
+          float optical=defocus*aperture*(distance<focus?foregroundBlur:1.);
+          float alongBody=dot(uv-focusLine.xy,focusLine.zw);
+          return clamp(max(optical,footBlur*smoothstep(.38,.94,alongBody)),0.,maxBlur);
         }
         void main(){
           vec4 background=texture2D(tDiffuse,vUv);

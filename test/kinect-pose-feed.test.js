@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ExperienceEngine } from "../src/experience/engine.js";
-import { DEFAULT_WALL, MAX_PEOPLE } from "../src/experience/body.js";
+import { DEFAULT_WALL, MAX_TRACKED_PEOPLE } from "../src/experience/body.js";
 import { effectProjection } from "../src/experience/effect-projection.js";
 import { SkeletonFlow } from "../src/experience/fluid-motion.js";
 import { WALL_OUTPUT_HEIGHT, WALL_OUTPUT_WIDTH } from "../src/experience/wall-output.js";
@@ -12,7 +12,7 @@ test("Kinect world coordinates reach Lunar without colliding with the ZED source
   const joints = Array(33).fill(null);
   joints[15] = [.7, -.1, 2.2, .9];
   const incoming = { t: 1, cams: [{ index: 0 }, { index: 1 }], people:
-    Array.from({ length: MAX_PEOPLE + 2 }, (_, id) => ({ id: id + 1, cams: [0, 1], joints })) };
+    Array.from({ length: MAX_TRACKED_PEOPLE + 2 }, (_, id) => ({ id: id + 1, cams: [0, 1], joints })) };
   const frame = kinectPoseFrame(incoming);
   const engine = new ExperienceEngine();
   engine.setSource("live");
@@ -24,7 +24,7 @@ test("Kinect world coordinates reach Lunar without colliding with the ZED source
   engine.receiveLiveFrame(frame);
   engine.step(.033, engine.liveAt);
   assert.equal(engine.liveCameraCount, 2);
-  assert.equal(engine.people.length, MAX_PEOPLE);
+  assert.equal(engine.people.length, MAX_TRACKED_PEOPLE);
   assert.deepEqual(engine.people[0].joints[15], { p3: { x: .7, y: -.1, z: 2.2 }, vis: .9 });
   assert.deepEqual(engine.people[0].joints[16], { p3: null, vis: 0 });
   engine.step(.033, engine.liveAt + 501);

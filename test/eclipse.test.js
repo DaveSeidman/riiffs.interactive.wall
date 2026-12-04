@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {EclipseMotion,ECLIPSE_RADIUS_FRACTION,ECLIPSE_MAX_ACCELERATION,eclipseRailHeight} from '../src/experience/eclipse-motion.js';
+import {EclipseMotion,ECLIPSE_MAX_ACCELERATION,eclipseRailHeight} from '../src/experience/eclipse-motion.js';
 import {clearEclipsePair} from '../src/experience/eclipse-clearance.js';
 import {DEFAULT_WALL as wall,makePerson} from '../src/experience/body.js';
 import {kinectOutputFraming} from '../src/kinect/render-poses.js';
@@ -12,6 +12,13 @@ test('the eclipse pair clears an astronaut by sliding together along the rail',(
  assert.ok(moon.x+offset+radius<=astronaut.left || sun.x+offset-radius>=astronaut.right);
  assert.ok(Math.abs(offset)+moon.x+radius<=wall.width/2);
  assert.equal(clearEclipsePair(sun.x,moon.x,0,radius,null,wall,offset),0);
+});
+test('the eclipse pair stays on its side when a new target would cross the astronaut',()=>{
+ const astronaut={left:-.4,right:.4,bottom:-1,top:1};
+ const radius=.25,sun=-1.8,moon=-1.2;
+ const offset=clearEclipsePair(sun,moon,0,radius,astronaut,wall,3);
+ assert.ok(sun+offset-radius>=astronaut.right);
+ assert.equal(clearEclipsePair(sun,moon,0,radius,astronaut,wall,0),0);
 });
 test('one guest moves both eclipse bodies with their hands and can create totality',()=>{
  const p=makePerson(1,0,.7,0,wall),m=new EclipseMotion();
@@ -79,29 +86,45 @@ test('the live idle motion reaches totality after the planets settle',()=>{
  assert.ok(bestAlignment>.99);
 });
 
-test('the rail holds the full discs above halfway and peaks at the horizontal centre',()=>{
- const radius = wall.height * ECLIPSE_RADIUS_FRACTION * 1.16;
+test('the rail keeps the live planets near mid-height with a shallow central arch',()=>{
  const center = eclipseRailHeight(0,wall);
  const edge = eclipseRailHeight(wall.width/2,wall);
  const middle = eclipseRailHeight(wall.width/4,wall);
- assert.ok(edge>radius);
- assert.ok(center+radius<wall.height/2);
+ assert.ok(edge>=0);
+ assert.ok(center<wall.height*.10);
  assert.ok(edge<middle && middle<center);
  assert.equal(middle,eclipseRailHeight(-wall.width/4,wall));
 });
 
-test('low Kinect hands still align the eclipse on the upper rail',()=>{
+test('low Kinect hands still align the eclipse near the vertical centre',()=>{
  const person=makePerson(1,0,.7,0,wall),motion=new EclipseMotion();
  person.joints[15].p3={x:-1,y:3.2,z:2};
  person.joints[16].p3={x:-1,y:3.2,z:2};
  const framing=kinectOutputFraming({span:3,cx:-1});
  for(let i=0;i<480;i++){
   motion.update([person],wall,1/60,false,framing);
-  assert.ok(motion.sun.y>wall.height*ECLIPSE_RADIUS_FRACTION*1.16);
+  assert.ok(motion.sun.y>=0 && motion.sun.y<wall.height*.10);
   assert.equal(motion.sun.y,motion.moon.y);
  }
  assert.ok(Math.abs(motion.sun.x)<.01);
  assert.ok(motion.alignment>.98);
+});
+
+test('totality locks both displayed centres for between two and three seconds',()=>{
+ const motion=new EclipseMotion(),dt=1/60;
+ let held=0, released=false;
+ for(let frame=0;frame<60*30;frame++){
+  advance(motion,[],1);
+  if(motion.lock===1){
+   held+=dt;
+   assert.equal(motion.alignment,1);
+  }else if(held>0 && motion.lock===0){
+   released=true;
+   break;
+  }
+ }
+ assert.ok(held>=2 && held<=3);
+ assert.ok(released);
 });
 
 test('a brief wrist dropout keeps the last target and a longer dropout eases back to the rail',()=>{

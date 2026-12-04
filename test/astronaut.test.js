@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { AstronautMotion, ASTRONAUT_HEIGHT } from '../src/experience/astronaut-motion.js';
 import { DEFAULT_WALL, makePerson } from '../src/experience/body.js';
+import { kinectOutputFraming } from '../src/kinect/render-poses.js';
 const wall={...DEFAULT_WALL};
 const person=(id,x)=>makePerson(id,x,.7,0,wall);
 function advance(m,people,seconds,dt=1/60) { for(let i=0;i<Math.round(seconds/dt);i++)m.update(people,wall,dt); }
@@ -91,4 +92,37 @@ test('astronaut stays back beyond two metres and retreats when the room moves ou
  const height=m.height;advance(m,[far],1);
  assert.equal(m.phase,'retreat');assert.equal(m.targetId,null);assert.ok(Math.abs(m.height-height)<.15);
  advance(m,[far],40);assert.equal(m.phase,'rest');assert.ok(m.height<.56);
+});
+
+test('a visible Kinect visitor in the output framing brings the astronaut forward and gets a wave',()=>{
+ const m=new AstronautMotion(),guest=person(1,-1);
+ for(const joint of guest.joints){
+  if(joint.p3)joint.p3={...joint.p3,y:joint.p3.y+1.8,z:8};
+ }
+ const framing=kinectOutputFraming({span:3,cx:-1,cy:1.55});
+ let peak=0,swungLeft=false,swungRight=false;
+ for(let frame=0;frame<22*60;frame++){
+  m.update([guest],wall,1/60,false,framing);
+  peak=Math.max(peak,m.wave);
+  if(m.wave>.55){
+   swungLeft ||= m.waveSwing<-.6;
+   swungRight ||= m.waveSwing>.6;
+  }
+ }
+ assert.equal(m.targetId,1);
+ assert.ok(m.height>1.55);
+ assert.ok(peak>.85 && swungLeft && swungRight);
+ assert.ok(m.wave<.01,'the wave should finish while the astronaut is still visiting');
+});
+
+test('the astronaut points toward a nearby group on a greeting visit',()=>{
+ const m=new AstronautMotion(),group=[person(1,.5),person(2,1.5),person(3,-3.5)];
+ advance(m,group,13);
+ assert.equal(m.targetId,1);
+ assert.equal(m.gesture,'point');
+ assert.ok(Math.abs(m.gestureTarget.x-1)<.15);
+ assert.ok(m.point>.8);
+ assert.equal(m.wave,0);
+ advance(m,group,5);
+ assert.ok(m.point<.01);
 });

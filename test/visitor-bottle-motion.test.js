@@ -42,8 +42,21 @@ test("each visible small bottle belongs to a distinct visitor, up to the live li
   advance(motion, crowd.slice().reverse(), 45);
   assert.deepEqual(motion.slots, first);
   advance(motion, crowd.slice(1), 75);
-  assert.ok(motion.slots.every(bottle => bottle.id !== 1));
-  assert.ok(motion.slots.some(bottle => bottle.id === 5));
+  assert.deepEqual(motion.slots.filter(Boolean).map(bottle => bottle.id), [2, 3, 4, 5, 6]);
+});
+
+test("small bottles take turns across a crowd without duplicating visitors", () => {
+  const motion = new VisitorBottleMotion();
+  const crowd = Array.from({ length: 9 }, (_, index) => makePerson(index + 1, (index - 4) * .68, .6, 0, wall));
+  const served = new Set();
+  for (let frame = 0; frame < 16 * 60; frame++) {
+    advance(motion, crowd, 1);
+    const assigned = motion.slots.filter(Boolean).map(bottle => bottle.id);
+    assert.ok(assigned.length <= MAX_LIVE_BOTTLES);
+    assert.equal(new Set(assigned).size, assigned.length);
+    for (const id of assigned) served.add(id);
+  }
+  assert.equal(served.size, crowd.length);
 });
 
 test("nearby optical flow adds a small rotation and the large bottle settles afterward", () => {

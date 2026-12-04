@@ -1,4 +1,5 @@
-import { projectJoint, bodyWallDistance } from './body.js';
+import { bodyWallDistance } from './body.js';
+import { effectProjection } from './effect-projection.js';
 import { smoothMotion } from './smooth-motion.js';
 import { depthScale } from './scene-space.js';
 
@@ -8,17 +9,18 @@ export const SWIM_CROSSING_SECONDS = 15;
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 const smooth = x => x * x * x * (x * (x * 6 - 15) + 10);
 
-export function astronautTargets(people, wall) {
+export function astronautTargets(people, wall, framing) {
+  const { project, minVisibility } = effectProjection(wall, framing, .4);
   return people.flatMap(person => {
-    if(bodyWallDistance(person,wall)>ASTRONAUT_NEAR_DISTANCE)return [];
+    if (!framing && bodyWallDistance(person, wall) > ASTRONAUT_NEAR_DISTANCE) return [];
     const points = [11, 12, 23, 24].map(i => person.joints[i])
-      .filter(j => j?.p3 && j.vis >= .4).map(j => projectJoint(j.p3, wall));
+      .filter(j => j?.p3 && j.vis >= minVisibility).map(j => project(j.p3));
     if (points.length < 2) return [];
     const x = points.reduce((s, p) => s + p.x, 0) / points.length;
     const y = points.reduce((s, p) => s + p.y, 0) / points.length;
     if (Math.abs(x) > wall.width * .6 || Math.abs(y) > wall.height * .7) return [];
-    const hand = [15, 16].map(i => person.joints[i]).find(j => j?.p3 && j.vis >= .4);
-    return [{ id: person.id, x, y, hand: hand ? projectJoint(hand.p3, wall) : { x, y: y + .2 } }];
+    const hand = [15, 16].map(i => person.joints[i]).find(j => j?.p3 && j.vis >= minVisibility);
+    return [{ id: person.id, x, y, hand: hand ? project(hand.p3) : { x, y: y + .2 } }];
   });
 }
 
@@ -30,14 +32,17 @@ export class AstronautMotion {
     this.vx=0; this.vy=0; this.handX=0; this.handY=0; this.leftReach=0; this.rightReach=0;
     this.reach = 0; this.departure = 0; this.phase = "rest"; this.phaseTime = 0;
     this.presence=0; this.absentTime=0; this.retreatX = 0; this.retreatHeight = .55; this.thrust = {x:0,y:0,z:0};
+    this.visits=0; this.greeted=false; this.gestureStarted=-Infinity;
+    this.gesture=null; this.gestureSide='R'; this.gestureTarget=null;
+    this.wave=0; this.waveSwing=0; this.point=0;
   }
-  update(people, wall, delta, paused = false) {
+  update(people, wall, delta, paused = false, framing = null) {
     if (paused) return this;
     const dt = clamp(delta, 0, .05);
     this.time += dt;
     const previousX=this.x, previousY=this.y, previousZ=this.z;
     this.phaseTime+=dt;
-    const nearTargets=astronautTargets(people,wall);
+    const nearTargets=astronautTargets(people,wall,framing);
     this.absentTime=nearTargets.length?0:this.absentTime+dt;
     if((this.phase==='linger' && this.phaseTime>=5) ||
        (['approach','linger'].includes(this.phase) && this.absentTime>(people.length?.75:2))) {
@@ -46,7 +51,9 @@ export class AstronautMotion {
       this.target=null; this.targetId=null; this.attention=0;
     }
     if(this.phase==='retreat' && this.phaseTime>=14) {this.phase='rest';this.phaseTime=0;}
-    if(this.phase==='rest' && nearTargets.length && (this.phaseTime>=7 || this.time<7)) {this.phase='approach';this.phaseTime=0;}
+    if(this.phase==='rest' && nearTargets.length && (this.phaseTime>=7 || this.time<7)) {
+      this.phase='approach';this.phaseTime=0;this.visits++;this.greeted=false;
+    }
     smoothMotion(this,'presence',nearTargets.length || this.phase!=='rest' ? 1 : 0,dt,1.2);
     smoothMotion(this,'departure',this.phase==='retreat'||this.phase==='rest'?1:0,dt,.8);
     const visiting=this.phase==='approach'||this.phase==='linger';
@@ -67,9 +74,31 @@ export class AstronautMotion {
       this.target = null;
       this.attention = Math.max(0, this.attention - dt * 2);
     }
+    if (target && !this.greeted && this.visits % 3 !== 0 && this.attention > 10 + (this.visits % 4) * 1.25) {
+      const group = targets.filter(p => Math.abs(p.x-target.x) < wall.height*.85);
+      const cluster = {
+        x:group.reduce((sum,p)=>sum+p.x,0)/group.length,
+        y:group.reduce((sum,p)=>sum+p.y,0)/group.length,
+      };
+      this.gesture = group.length > 1 ? 'point' : 'wave';
+      this.gestureTarget = cluster;
+      this.gestureSide = cluster.x >= this.x ? 'L' : 'R';
+      this.gestureStarted = this.time;
+      this.greeted = true;
+    }
+    const gestureAge = this.time - this.gestureStarted;
+    const duration = this.gesture === 'point' ? 3.0 : 3.25;
+    const envelope = visiting && gestureAge < duration
+      ? smooth(clamp(gestureAge / .65, 0, 1)) * smooth(clamp((duration - gestureAge) / .7, 0, 1))
+      : 0;
+    smoothMotion(this, 'wave', this.gesture === 'wave' ? envelope : 0, dt, 7);
+    smoothMotion(this, 'point', this.gesture === 'point' ? envelope : 0, dt, 7);
+    this.waveSwing = this.gesture === 'wave' && gestureAge < duration ? Math.sin(gestureAge * 7.2) : 0;
+    const progress = this.attention / 30;
+    const approach = smooth(progress + .58 * progress * (1 - progress));
     const desiredHeight = this.phase==='retreat'
       ? this.retreatHeight+(.55-this.retreatHeight)*smooth(Math.min(1,this.phaseTime/12))
-      : this.target ? .55 + (ASTRONAUT_HEIGHT-.55)*smooth(this.attention/30) : .55;
+      : this.target ? .55 + (ASTRONAUT_HEIGHT-.55)*approach : .55;
     if(this.phase==='approach' && this.target && this.attention>=30 && this.height>ASTRONAUT_HEIGHT-.003) {
       this.phase='linger';this.phaseTime=0;
     }

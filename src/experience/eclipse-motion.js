@@ -8,11 +8,15 @@ const TARGET_RESPONSE = 6;
 const MAX_HORIZONTAL_SPEED = .55;
 export const ECLIPSE_MAX_ACCELERATION = .28;
 const MAX_JERK = .55;
+const LOCK_IN = .55;
+const LOCK_HOLD = 2.4;
+const LOCK_OUT = 1.05;
+const ease = t => { const a=clamp(t,0,1); return a*a*(3-2*a); };
 
 export function eclipseRailHeight(x, wall) {
  const extent = Math.max(.001, wall.width / 2 - wall.height * ECLIPSE_RADIUS_FRACTION);
  const across = clamp(x / extent, -1, 1);
- return wall.height * (.138 + .107 * (1 - across * across));
+ return wall.height * (.018 + .062 * (1 - across * across));
 }
 
 function movePlanet(body, target, dt) {
@@ -27,7 +31,8 @@ function movePlanet(body, target, dt) {
  body.x += (velocity + nextVelocity) * .5 * dt;
 }
 export class EclipseMotion {
- constructor(){this.time=0;this.sun={x:-1.6,y:.35};this.moon={x:-.9,y:.35};this.ids=[];this.controlled=false;}
+ constructor(){this.time=0;this.sun={x:-1.6,y:.14};this.moon={x:-.9,y:.14};this.ids=[];this.controlled=false;
+  this.lockStarted=-Infinity;this.lockReady=true;this.lock=0;}
  update(people,wall,delta,paused=false,framing,astronaut){
   if(paused)return this;
   const dt=Math.min(delta,.05);this.time+=dt;
@@ -48,6 +53,14 @@ export class EclipseMotion {
   else if(ordered.length===1){sun=point(ordered[0],15);moon=point(ordered[0],16);}
   this.controlled=Boolean(sun||moon);
   const radius=wall.height*ECLIPSE_RADIUS_FRACTION;
+  const gap=Math.abs(this.sun.x-this.moon.x);
+  const elapsed=this.time-this.lockStarted;
+  if(elapsed>LOCK_IN+LOCK_HOLD+LOCK_OUT && gap>radius*.45)this.lockReady=true;
+  if(this.lockReady && gap<radius*.17){
+   this.lockStarted=this.time;this.lockReady=false;
+  }
+  const age=this.time-this.lockStarted;
+  this.lock=ease(age/LOCK_IN)*(1-ease((age-LOCK_IN-LOCK_HOLD)/LOCK_OUT));
   const planetExtent=radius*1.16;
   const railExtent=Math.max(0,wall.width/2-planetExtent-wall.height*.07);
   const separation=wall.height*.43*Math.sin(this.time*.024-.38);
@@ -65,11 +78,11 @@ export class EclipseMotion {
    planetExtent,astronaut,wall,currentMidpoint-midpoint);
   // Tracking and collision avoidance steer the same inertia, so a retarget
   // cannot overwrite the planets' displayed positions or their velocity.
-  movePlanet(this.sun,this.sun.aimX+detour,dt);
-  movePlanet(this.moon,this.moon.aimX+detour,dt);
+  movePlanet(this.sun,this.sun.aimX+(midpoint-this.sun.aimX)*this.lock+detour,dt);
+  movePlanet(this.moon,this.moon.aimX+(midpoint-this.moon.aimX)*this.lock+detour,dt);
   // A shared rail keeps the two centres level as their horizontal paths cross.
   this.sun.y=this.moon.y=eclipseRailHeight((this.sun.x+this.moon.x)/2,wall);
-  this.alignment=1-Math.min(1,Math.abs(this.sun.x-this.moon.x)/(radius*.8));
+  this.alignment=1-Math.min(1,Math.abs(this.sun.x-this.moon.x)*(1-this.lock)/(radius*.8));
   return this;
  }
 }
