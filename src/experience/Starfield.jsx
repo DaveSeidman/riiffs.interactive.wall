@@ -7,6 +7,7 @@ import { StableBloomPass } from "./StableBloomPass.js";
 import { FullScreenQuad } from "three/addons/postprocessing/Pass.js";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 import { FeatherDepthOfField } from "./FeatherDepthOfField.js";
+import { MAX_LIVE_BOTTLES } from "./visitor-bottle-motion.js";
 import { sceneBlendFragment } from "./ModeTransition.js";
 import { transitionFrame } from "./mode-transition.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
@@ -118,7 +119,7 @@ const vertexShader = `
 const fragmentShader = `
   uniform vec3 uCold, uMid, uHot;
   uniform float uExposure;
-  uniform vec4 uMoon,uBottles[2];
+  uniform vec4 uMoon,uBottles[${MAX_LIVE_BOTTLES}];
   varying float vEnergy, vSeed, vDepth, vAngle, vAcross;
   varying vec2 vWall;
   varying float vOrbit;
@@ -140,7 +141,7 @@ const fragmentShader = `
     float mask=1.;
     if(uMoon.z>0.)mask=smoothstep(.99,1.035,length((vWall-uMoon.xy)/uMoon.zw));
     mask=mix(mask,1.,vOrbit);
-    for(int i=0;i<2;i++)if(uBottles[i].z>0.){vec2 q=(vWall-uBottles[i].xy)/uBottles[i].zw;mask*=1.-exp(-dot(q,q)*2.);}
+    for(int i=0;i<${MAX_LIVE_BOTTLES};i++)if(uBottles[i].z>0.){vec2 q=(vWall-uBottles[i].xy)/uBottles[i].zw;mask*=1.-exp(-dot(q,q)*2.);}
     gl_FragColor = vec4(color * light * (1.+vEnergy*1.7) * uExposure * mask,1.);
   }
 `;
@@ -226,7 +227,7 @@ export function Stars({ engine, settings, sweep, ambient, cameraLocked = false, 
       uWall: { value: new THREE.Vector2(8, 2.25) },
       uCount: { value: 0 },
       uMoon: { value: new THREE.Vector4() },
-      uBottles: { value: [new THREE.Vector4(), new THREE.Vector4()] },
+      uBottles: { value: Array.from({ length: MAX_LIVE_BOTTLES }, () => new THREE.Vector4()) },
       uA: {
         value: Array.from({ length: MAX_SEGMENTS }, () => new THREE.Vector4()),
       },
@@ -250,16 +251,17 @@ export function Stars({ engine, settings, sweep, ambient, cameraLocked = false, 
     u.uExposure.value = settings.exposure * 2;
     const system = engine.interactions,
       m = system.moon;
-    const links = system.bottles.map((b,i) =>
-      i===0 && productsVisible(system.config.scene) && b.linkTarget && b.hand
-        ? {
-            key: `${engine.source}:${system.config.scene}:${b.hand}`,
-            strength: b.attraction * .82,
-            hand: b.linkTarget,
-            bottle: b.displayPosition ?? b,
-          }
-        : null,
-    );
+    const showVisitors = !ambient && productsVisible(system.config.scene);
+    const visitors = engine.visitorBottles.slots;
+    const links = showVisitors ? system.bottles.flatMap(b => {
+      const visitor = visitors.find(slot => slot && slot.id === b.owner && slot.displayPosition);
+      return visitor && b.linkTarget && b.hand ? [{
+        key: `${engine.source}:${system.config.scene}:${b.hand}`,
+        strength: b.attraction * .82 * visitor.opacity,
+        hand: b.linkTarget,
+        bottle: visitor.displayPosition,
+      }] : [];
+    }) : [];
     if (
       orbits.update(engine.paused ? 0 : dt, links, {
         angle: engine.skyAngle,
@@ -289,20 +291,13 @@ export function Stars({ engine, settings, sweep, ambient, cameraLocked = false, 
       !ambient && moonVisible(system.config.scene) ? m.radius : 0,
       m.radius,
     );
-    for (let i = 0; i < 2; i++) {
-      const b = system.bottles[i];
-      const position = b.displayPosition ?? b;
-      const screen = worldToScreen(position),
-        perspective = 1 / depthScale(position.z);
-      u.uBottles.value[i].set(
-        screen.x,
-        screen.y,
-        !ambient && i===0 && productsVisible(system.config.scene) && b.phase !== "hidden"
-          ? 0.125 * b.scale * perspective
-          : 0,
-        0.2 * b.scale * perspective,
-      );
-    }
+    visitors.forEach((visitor, index) => {
+      const uniform = u.uBottles.value[index];
+      if (showVisitors && visitor?.displayPosition && visitor.opacity > .002) {
+        const screen = worldToScreen(visitor.displayPosition);
+        uniform.set(screen.x, screen.y, .14 * visitor.opacity, .19 * visitor.opacity);
+      } else uniform.set(0, 0, 0, 0);
+    });
     const palette = getPalette(settings.palette);
     u.uCold.value.set(palette.cold);
     u.uMid.value.set(palette.mid);
@@ -555,7 +550,11 @@ export function Atmosphere({ engine, settings, sweep }) {
             q=mod(q+uSkyTile*.5,uSkyTile)-uSkyTile*.5-uSkyPole;
             gas=paintGas(mat2(c,-s,s,c)*q+uSkyPole);
           }
-          gl_FragColor=vec4(vec3(.001,.0015,.004)+gas,1.);
+          vec3 sky=vec3(.001,.0015,.004)+gas;
+          float luminance=dot(sky,vec3(.2126,.7152,.0722));
+          // Tint the sky and nebula without lifting their linear luminance.
+          vec3 violet=vec3(2.1,.55,2.2)*luminance;
+          gl_FragColor=vec4(mix(sky,violet,.17),1.);
         }`}
       />
     </mesh>

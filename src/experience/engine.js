@@ -3,6 +3,7 @@ import { cleanPeople, DEFAULT_WALL, makePerson } from "./body.js";
 import { InteractionSystem } from "./interactions.js";
 import { SkeletonFlow } from "./fluid-motion.js";
 import { advanceSkyAngle, skyView } from "./sky.js";
+import { VisitorBottleMotion } from "./visitor-bottle-motion.js";
 
 export const CHANNEL = "lunar-tracking:world:v1";
 export const POSE_FORMAT = "lunar-poses-v1";
@@ -94,6 +95,7 @@ export class ExperienceEngine {
     this.skyTravel = 0;
     this.rate = 1;
     this.interactions = new InteractionSystem();
+    this.visitorBottles = new VisitorBottleMotion();
     this.skeletonFlow = new SkeletonFlow();
     this.flowImpulses = [];
     this.skyView = skyView(0, this.wall, this.interactions.moon);
@@ -150,6 +152,7 @@ export class ExperienceEngine {
     this.liveCameraCount = 0;
     this.liveAt = -Infinity;
     this.interactions.reset();
+    this.visitorBottles.reset();
     this.skeletonFlow.reset();
     this.flowImpulses = [];
   }
@@ -243,6 +246,10 @@ export class ExperienceEngine {
       this.people,
       this.wall,
       this.skyTravel,
+    );
+    this.visitorBottles.update(
+      this.people, this.wall, this.paused ? 0 : dt,
+      this.source === "kinect" ? this.kinectOutputFraming : null,
     );
     this.skyView = skyView(this.skyTravel, this.wall, this.interactions.moon);
     if (

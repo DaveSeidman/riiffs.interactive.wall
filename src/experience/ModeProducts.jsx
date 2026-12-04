@@ -12,6 +12,8 @@ import {smoothMotion} from './smooth-motion.js';
 import {applyBottleReflections,createBlushReflections} from './blush-reflections.js';
 import {wideWallBottle} from './wall-render.js';
 import {advanceHeroBottleTilt,heroBottleWobble} from './hero-bottle-motion.js';
+import {productsVisible} from './interactions.js';
+import {MAX_LIVE_BOTTLES} from './visitor-bottle-motion.js';
 
 function fadeHero(model,opacity){
  model.traverse(o=>{if(o.isMesh)for(const mat of [o.material].flat()){
@@ -26,9 +28,7 @@ function fadeHero(model,opacity){
  }});
 }
 
-function Hero({engine,mode,reflectionMap,extra=0,plate}){
- const {scene}=useThree(),root=useRef(),pose=useRef(),title=useRef();
- const floor=useMemo(()=>new ProductFloor(),[]);
+function useDisplayBottle(mode, height, reflectionMap){
  const gltf=useLoader(GLTFLoader,`${import.meta.env.BASE_URL}models/products/product-0${mode==='pulse'?1:2}.glb`);
  const model=useMemo(()=>{
   const clone=gltf.scene.clone(true);
@@ -37,7 +37,7 @@ function Hero({engine,mode,reflectionMap,extra=0,plate}){
   conformBottleLabels(clone);
   if(mode==='blush')prepareBlushBottleMaterials(clone);
   const box=new THREE.Box3().setFromObject(clone),center=box.getCenter(new THREE.Vector3());
-  const scale=(extra ? .62 : .88)/box.getSize(new THREE.Vector3()).y;
+  const scale=height/box.getSize(new THREE.Vector3()).y;
   clone.scale.setScalar(scale);clone.position.copy(center).multiplyScalar(-scale);
   clone.traverse(o=>{if(o.isMesh)for(const m of [o.material].flat()){
    m.userData.heroOpacity=m.opacity;m.userData.heroDepthWrite=m.depthWrite;
@@ -45,10 +45,46 @@ function Hero({engine,mode,reflectionMap,extra=0,plate}){
    m.transparent=!m.userData.heroCapture;
   }});
   return clone;
- },[gltf,mode,extra]);
+ },[gltf,mode,height]);
  useEffect(()=>{
   if(reflectionMap)applyBottleReflections(model,reflectionMap);
  },[model,reflectionMap]);
+ useEffect(()=>()=>model.traverse(o=>{if(o.isMesh)for(const m of [o.material].flat())m.dispose();}),[model]);
+ return model;
+}
+
+function VisitorBottle({ engine, mode, index, reflectionMap }) {
+ const root = useRef();
+ const model = useDisplayBottle(mode, .35, reflectionMap);
+ const floor = useMemo(() => new ProductFloor(), []);
+ useFrame(() => {
+   const bottle = engine.visitorBottles.slots[index];
+   const object = root.current;
+   object.visible = productsVisible(engine.interactions.config.scene) && (bottle?.opacity ?? 0) > .002;
+   if (!object.visible) {
+     object.userData.slot = null;
+     return;
+   }
+   const t = engine.time;
+   const z = 2.5;
+   screenToWorld({ x: bottle.x, y: bottle.y + .026 * Math.sin(t * 1.3 + index) }, z, object.position);
+   object.scale.setScalar(depthScale(z));
+   const yaw = Math.atan2(-object.position.x, CAMERA_Z - z);
+   object.rotation.set(.12 + .045 * Math.sin(t * .75 + index), yaw - .15, .047 * Math.sin(t * .94 + index), 'YXZ');
+   floor.apply(object, engine.wall.height);
+   object.userData.slot = { x: bottle.x, y: object.position.y / depthScale(z), hw: .14, hh: .19 };
+   bottle.displayPosition = object.position;
+   fadeHero(model, bottle.opacity);
+ }, -.55);
+ return <group ref={root} name="VisitorBottle" visible={false} userData={{productFloor:true}}>
+   <primitive object={model}/>
+ </group>;
+}
+
+function Hero({engine,mode,reflectionMap,extra=0,plate}){
+ const {scene}=useThree(),root=useRef(),pose=useRef(),title=useRef();
+ const floor=useMemo(()=>new ProductFloor(),[]);
+ const model=useDisplayBottle(mode, extra ? .62 : .88, reflectionMap);
  const label=useMemo(()=>{
   if(extra||plate)return null;
   const canvas=document.createElement('canvas');canvas.width=1024;canvas.height=180;
@@ -57,7 +93,7 @@ function Hero({engine,mode,reflectionMap,extra=0,plate}){
   ctx.font='23px Arial';ctx.fillText('EXTRAIT DE PARFUM',512,131);
   const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;return texture;
  },[mode,extra,plate]);
- useEffect(()=>()=>{label?.dispose();model.traverse(o=>{if(o.isMesh)for(const m of [o.material].flat())m.dispose();});},[label,model]);
+ useEffect(()=>()=>label?.dispose(),[label]);
  const state=useMemo(()=>new QuietBranding({
   hw:extra ? .34 : .54,
   hh:extra ? .38 : .64,
@@ -65,7 +101,8 @@ function Hero({engine,mode,reflectionMap,extra=0,plate}){
   centerVertical:mode==='blush',
   bottomFraction:PRODUCT_FLOOR_FRACTION,
   columns:[.09,.13,.16,.23,.30,.37,.43,.57,.63,.70,.77,.84,.87,.91],
-  ...(extra && {wait:.8,fadeIn:2.2,cooldown:2.5}),
+  fadeIn:extra ? 1.65 : 2.0,
+  ...(extra && {wait:.8,cooldown:2.5}),
  }),[extra,mode]);
  const temp=useMemo(()=>({
   p:new THREE.Vector3(),s:new THREE.Vector3(),hold:0,last:null,presence:extra?0:1,
@@ -90,7 +127,12 @@ function Hero({engine,mode,reflectionMap,extra=0,plate}){
   }
   const dt=engine.paused?0:Math.min(delta,.05);
   const closeGuests=extra ? engine.people.filter(person=>bodyWallDistance(person,engine.wall)<Math.min(2.2,engine.wall.far)).length : 0;
+  const visitors = engine.visitorBottles.slots.filter(Boolean).length;
   if(extra)smoothMotion(temp,"presence",Number(closeGuests>extra),dt,4);
+  if (visitors + extra >= MAX_LIVE_BOTTLES) {
+   state.alpha=0;
+   root.current.visible=false;root.current.userData.slot=null;return;
+  }
   if(extra && temp.presence<.002 && closeGuests<=extra){
    root.current.visible=false;root.current.userData.slot=null;return;
   }
@@ -102,7 +144,7 @@ function Hero({engine,mode,reflectionMap,extra=0,plate}){
   }
   scene.traverse(o=>{
    let parent=o;while(parent){if((parent.name==='PulseScene'&&mode!=='pulse')||(parent.name==='BlushScene'&&mode!=='blush'))return;parent=parent.parent;}
-   if(o!==root.current&&o.userData.slot&&(o.name==='HeroProduct'||(o.name==='QuietBranding'&&o.visible))){
+   if(o!==root.current&&o.userData.slot&&(o.name==='HeroProduct'||o.name==='VisitorBottle'||(o.name==='QuietBranding'&&o.visible))){
     obstacles.push(o.userData.slot);return;
    }
 
@@ -177,11 +219,10 @@ export default function ModeProducts({engine,mode,showcase=0,plate}){
   return ()=>target.dispose();
  },[gl,scene,mode]);
  if(plate)return <Suspense fallback={null}><Hero engine={engine} mode={mode} plate={plate} reflectionMap={reflectionMap}/></Suspense>;
- return <>
-  <ProductBottle engine={engine} index={0} modelIndex={index} reflectionMap={reflectionMap} showcase={showcase} name={`Lunar ${mode==='pulse'?'Pulse':'Blush'}`} color={index?'#e879b4':'#8f7afa'}/>
-  {!showcase && <Suspense fallback={null}>
+ if(showcase)return <ProductBottle engine={engine} index={0} modelIndex={index} reflectionMap={reflectionMap} showcase={showcase} name={`Lunar ${mode==='pulse'?'Pulse':'Blush'}`} color={index?'#e879b4':'#8f7afa'}/>;
+ return <Suspense fallback={null}>
+   {Array.from({length:MAX_LIVE_BOTTLES}, (_, index)=><VisitorBottle key={index} index={index} engine={engine} mode={mode} reflectionMap={reflectionMap}/>)}
    <Hero engine={engine} mode={mode} reflectionMap={reflectionMap}/>
    {mode==='blush' && [1,2].map(extra=><Hero key={extra} engine={engine} mode={mode} reflectionMap={reflectionMap} extra={extra}/>)}
-  </Suspense>}
- </>;
+ </Suspense>;
 }

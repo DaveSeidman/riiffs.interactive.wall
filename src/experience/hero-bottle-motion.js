@@ -11,10 +11,11 @@ export function heroBottleWobble(phase, age) {
 }
 
 export function advanceHeroBottleTilt(tilt, x, y, wall, impulses, dt) {
+  if (dt <= 0) return;
   let dx = 0, dy = 0, totalWeight = 1;
   for (const point of impulses) {
-    const across = ((point.u - .5) * wall.width - x) / (wall.height * .90);
-    const up = ((point.v - .5) * wall.height - y) / (wall.height * .65);
+    const across = ((point.u - .5) * wall.width - x) / (wall.height * 1.18);
+    const up = ((point.v - .5) * wall.height - y) / (wall.height * .90);
     const influence = Math.max(0, 1 - across * across - up * up) ** 2;
     dx += influence * point.dx;
     dy += influence * point.dy;
@@ -22,7 +23,12 @@ export function advanceHeroBottleTilt(tilt, x, y, wall, impulses, dt) {
   }
   dx /= totalWeight;
   dy /= totalWeight;
-  smoothMotion(tilt, 'pitch', clamp(27 * dy, .08), dt, 6);
-  smoothMotion(tilt, 'yaw', clamp(16 * dx, .065), dt, 6);
-  smoothMotion(tilt, 'roll', clamp(-36 * dx, .105), dt, 6);
+  // Pose flow arrives in discrete samples. Hold each small angular kick long
+  // enough to read, then let the bottle ease back toward its idle wobble.
+  const decay = Math.exp(-dt * 6);
+  tilt.flowX = clamp((tilt.flowX ?? 0) * decay + dx, .018);
+  tilt.flowY = clamp((tilt.flowY ?? 0) * decay + dy, .018);
+  smoothMotion(tilt, 'pitch', clamp(5.5 * tilt.flowY, .075), dt, 5.5);
+  smoothMotion(tilt, 'yaw', clamp(4.5 * tilt.flowX, .07), dt, 5.5);
+  smoothMotion(tilt, 'roll', clamp(-7 * tilt.flowX, .10), dt, 5.5);
 }

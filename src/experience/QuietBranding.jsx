@@ -24,7 +24,7 @@ function Branding({engine,mode}){
    scene.traverse(o=>{
     if(!o.visible)return;
     let parent=o;while(parent){if((parent.name==='PulseScene'&&mode!=='pulse')||(parent.name==='BlushScene'&&mode!=='blush'))return;parent=parent.parent;}
-    if(o.name==='HeroProduct' && o.userData.slot){obstacles.push(o.userData.slot);
+    if((o.name==='HeroProduct'||o.name==='VisitorBottle') && o.userData.slot){obstacles.push(o.userData.slot);
     }else if(o.name==='RosePetals'){
      for(const p of o.userData.petals??[]){const size=p.size/depthScale(p.z);if(size<.28)continue;obstacles.push({x:p.x*engine.wall.width,y:p.y*engine.wall.height,hw:size*.4,hh:size*.5});}
     }else if(['SwimmingAstronaut','lunar-moon','CrustedGasPlanet','EclipseSilhouette','perfume-1','perfume-2'].includes(o.name)){

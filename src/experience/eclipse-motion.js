@@ -12,7 +12,7 @@ const MAX_JERK = .55;
 export function eclipseRailHeight(x, wall) {
  const extent = Math.max(.001, wall.width / 2 - wall.height * ECLIPSE_RADIUS_FRACTION);
  const across = clamp(x / extent, -1, 1);
- return wall.height * (.145 + .165 * (1 - across * across));
+ return wall.height * (.138 + .107 * (1 - across * across));
 }
 
 function movePlanet(body, target, dt) {
