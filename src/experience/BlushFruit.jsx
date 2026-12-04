@@ -2,10 +2,11 @@ import React, { useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { depthScale } from './scene-space.js';
+import { WALL_OUTPUT_HEIGHT, WALL_OUTPUT_WIDTH } from './wall-output.js';
 import { BubbleMotion } from './bubble-motion.js';
 
 // Fruit rides the guest-driven streams, then settles when the room clears.
-function Raspberry() {
+export function Raspberry() {
   const drupelets=useMemo(()=>{
     const points=[];
     for(let row=0;row<7;row++) {
@@ -74,7 +75,7 @@ export default function BlushFruit({engine}) {
   })),[]);
   const material=useMemo(()=>new THREE.ShaderMaterial({vertexShader:bubbleVertex,fragmentShader:bubbleFragment,
     transparent:true,depthWrite:false,depthTest:false,side:THREE.DoubleSide,
-    uniforms:{background:{value:null},resolution:{value:new THREE.Vector2(3840,1080)}}}),[]);
+    uniforms:{background:{value:null},resolution:{value:new THREE.Vector2(WALL_OUTPUT_WIDTH,WALL_OUTPUT_HEIGHT)}}}),[]);
   React.useEffect(()=>()=>material.dispose(),[material]);
   useFrame((_,delta)=>{
     motion.update(engine.people,engine.wall,delta,engine.paused);

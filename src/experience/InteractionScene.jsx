@@ -7,9 +7,9 @@ import { moonVisible, productsVisible } from "./interactions.js";
 import { blushBottleFraming, CAMERA_Z, depthScale, screenToWorld, verticalFov, MOON_Z } from "./scene-space.js";
 import { smoothMotion } from "./smooth-motion.js";
 import { ProductFloor } from "./product-floor.js";
-import { prepareBlushBottleMaterials, prepareBottleMaterials } from "./bottle-materials.js";
+import { isSharedBottleGlassNormal, prepareBlushBottleMaterials, prepareBottleMaterials } from "./bottle-materials.js";
 
-import { applyBlushReflections } from "./blush-reflections.js";
+import { applyBottleReflections } from "./blush-reflections.js";
 
 export function SceneCamera({ engine }) {
   const { camera, gl, scene } = useThree();
@@ -201,7 +201,7 @@ export function ProductBottle({ engine, index, modelIndex=index, name, color, re
   const floor = useMemo(() => new ProductFloor(), []);
   const [asset, setAsset] = useState(null);
   useEffect(() => {
-    if (asset && reflectionMap) applyBlushReflections(asset, reflectionMap);
+    if (asset && reflectionMap) applyBottleReflections(asset, reflectionMap);
   }, [asset, reflectionMap]);
   const assetNozzle = useMemo(
     () => asset?.getObjectByName("SprayOrigin"),
@@ -229,7 +229,7 @@ export function ProductBottle({ engine, index, modelIndex=index, name, color, re
       })
       .then((gltf) => {
         if (!gltf) return;
-        loaded = prepareBottleMaterials(gltf.scene);
+        loaded = prepareBottleMaterials(gltf.scene, modelIndex === 0 ? "pulse" : "blush");
         if (modelIndex === 1) prepareBlushBottleMaterials(loaded);
         const box = new THREE.Box3().setFromObject(loaded),
           size = box.getSize(new THREE.Vector3()),
@@ -259,7 +259,7 @@ export function ProductBottle({ engine, index, modelIndex=index, name, color, re
         for (const material of [object.material].flat().filter(Boolean)) {
           // The reflection map belongs to the shared Blush studio render target.
           for (const [key, value] of Object.entries(material))
-            if (key !== "envMap" && value?.isTexture) value.dispose();
+            if (key !== "envMap" && value?.isTexture && !isSharedBottleGlassNormal(value)) value.dispose();
           material.dispose();
         }
       });

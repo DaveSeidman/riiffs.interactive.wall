@@ -70,28 +70,40 @@ function FallingPetals({ engine, wide, ambient }) {
       if (object.isMesh && object.name.startsWith('Petal_')) models.push(object);
     });
     const petalCount = ambient ? 12 : PETAL_COUNT;
-    const variants = models.slice(0, petalCount);
-    const batches = variants.map((model, variant) => {
-      // Use the mesh itself so Blender's side-by-side layout does not offset the instances.
-      const count = Math.ceil((petalCount - variant) / variants.length);
-      const mesh = new THREE.InstancedMesh(model.geometry, material, count);
-      mesh.name = model.name;
-      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      mesh.frustumCulled = false;
-      mesh.layers.set(1);
-      return mesh;
-    });
-    const petals = Array.from({ length: batches.length ? petalCount : 0 }, () => ({
-      x: (Math.random() - .5) * (wide ? .96 : 1),
-      y: Math.random() - .5,
-      z: -16 + 22 * Math.random(),
-      size: .10 + .22 * Math.random() ** 1.5,
-      phase: Math.random() * Math.PI * 2,
-      fall: .055 + .065 * Math.random(),
-      spin: (Math.random() - .5) * 2.4,
-      flutter: 2.5 + 3.2 * Math.random(),
-      vx: 0,
-    }));
+    const foregroundCount = ambient ? 5 : 8;
+    const batches = [];
+    const petals = [];
+    // Foreground petals render with the scene. Distant petals keep their soft bokeh.
+    for (const [count, foreground] of [[foregroundCount, true], [petalCount - foregroundCount, false]]) {
+      const variants = models.slice(0, count);
+      variants.forEach((model, variant) => {
+        const instanceCount = Math.ceil((count - variant) / variants.length);
+        // Use the mesh itself so Blender's side-by-side layout cannot offset it.
+        const mesh = new THREE.InstancedMesh(model.geometry, material, instanceCount);
+        mesh.name = foreground ? `${model.name}_Foreground` : model.name;
+        mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        mesh.frustumCulled = false;
+        mesh.layers.set(foreground ? 0 : 1);
+        batches.push(mesh);
+        for (let index = 0; index < instanceCount; index++) {
+          const slot = variant + index * variants.length;
+          petals.push({
+            mesh, index,
+            x: foreground
+              ? ((slot + .25 + Math.random() * .5) / count - .5) * .88
+              : (Math.random() - .5) * (wide ? .96 : 1),
+            y: foreground ? (((slot * .618034) % 1) - .5) * .8 : Math.random() - .5,
+            z: foreground ? 6 + .85 * Math.random() : -16 + 20 * Math.random(),
+            size: foreground ? .075 + .055 * Math.random() : .10 + .22 * Math.random() ** 1.5,
+            phase: Math.random() * Math.PI * 2,
+            fall: .055 + .065 * Math.random(),
+            spin: (Math.random() - .5) * 2.4,
+            flutter: 2.5 + 3.2 * Math.random(),
+            vx: 0,
+          });
+        }
+      });
+    }
     return { batches, petals, material, dummy: new THREE.Object3D(), time: 0 };
   }, [gltf, albedo, wide, ambient]);
 
@@ -107,7 +119,7 @@ function FallingPetals({ engine, wide, ambient }) {
     const { width, height } = engine.wall;
     const { dummy, batches } = field;
     const end = wide ? .48 : .67;
-    field.petals.forEach((petal, i) => {
+    field.petals.forEach(petal => {
       const flutter = t * petal.flutter + petal.phase;
       const gust = .031 + .047 * Math.sin(t * .36 + petal.y * 2.7 + petal.z * .09);
       const sideSlip = .026 * Math.sin(flutter);
@@ -129,7 +141,7 @@ function FallingPetals({ engine, wide, ambient }) {
       );
       dummy.scale.setScalar(petal.size);
       dummy.updateMatrix();
-      batches[i % batches.length].setMatrixAt(Math.floor(i / batches.length), dummy.matrix);
+      petal.mesh.setMatrixAt(petal.index, dummy.matrix);
     });
     batches.forEach(mesh => { mesh.instanceMatrix.needsUpdate = true; });
   }, -1);

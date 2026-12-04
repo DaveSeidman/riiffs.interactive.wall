@@ -1,6 +1,7 @@
 import { integrateSmoothMotion } from "./smooth-motion.js";
 import { cleanPeople, DEFAULT_WALL, makePerson } from "./body.js";
 import { InteractionSystem } from "./interactions.js";
+import { SkeletonFlow } from "./fluid-motion.js";
 import { advanceSkyAngle, skyView } from "./sky.js";
 
 export const CHANNEL = "lunar-tracking:world:v1";
@@ -93,6 +94,8 @@ export class ExperienceEngine {
     this.skyTravel = 0;
     this.rate = 1;
     this.interactions = new InteractionSystem();
+    this.skeletonFlow = new SkeletonFlow();
+    this.flowImpulses = [];
     this.skyView = skyView(0, this.wall, this.interactions.moon);
     this.sim = {
       count: 2,
@@ -147,6 +150,8 @@ export class ExperienceEngine {
     this.liveCameraCount = 0;
     this.liveAt = -Infinity;
     this.interactions.reset();
+    this.skeletonFlow.reset();
+    this.flowImpulses = [];
   }
   loadClip(value) {
     this.clip = validateClip(value);
@@ -223,6 +228,15 @@ export class ExperienceEngine {
       const ms = this.clip.duration;
       this.time = ((this.time * 1000) % ms) / 1000;
       this.people = sampleClip(this.clip, this.time * 1000);
+    }
+    if (this.paused) {
+      this.skeletonFlow.reset();
+      this.flowImpulses = [];
+    } else {
+      const sampleTime = this.source === "live" || this.source === "kinect" ? this.liveAt / 1000 : this.time;
+      this.flowImpulses = this.skeletonFlow.sample(
+        this.people, this.wall, sampleTime, this.source, this.kinectOutputFraming,
+      );
     }
     this.interactions.step(
       this.paused ? 0 : dt,

@@ -16,8 +16,6 @@ const LIMBS = [
 ];
 export const MIN_VIS = 0.3;
 export const STALE_MS = 500;
-export const KINECT_OUTPUT_WIDTH = 3840;
-export const KINECT_OUTPUT_HEIGHT = 1080;
 
 export const DEFAULT_OUTPUT = {
   view: 'front',

@@ -39,6 +39,7 @@ import KinectSkeletonOverlay from "../kinect/KinectSkeletonOverlay.jsx";
 import { connectKinectPoseFeed } from "../kinect/pose-feed.js";
 import { kinectOutputFraming } from "../kinect/render-poses.js";
 import { wallRenderProfile } from "./wall-render.js";
+import { WALL_OUTPUT_ASPECT, WALL_OUTPUT_HEIGHT, WALL_OUTPUT_WIDTH } from "./wall-output.js";
 import "./style.css";
 
 const DEFAULT_SETTINGS = {
@@ -355,7 +356,11 @@ function App() {
   const kinectFeed = Number.isInteger(relayPort) && relayPort > 0 && relayPort <= 65535 ? relayPort : null;
   const kinectBenchParams = new URLSearchParams();
   if (inputParams.has("ports")) kinectBenchParams.set("ports", inputParams.get("ports"));
-  const engine = useMemo(() => new ExperienceEngine(), []);
+  const engine = useMemo(() => {
+    const experience = new ExperienceEngine();
+    experience.wall.width = experience.wall.height * WALL_OUTPUT_ASPECT;
+    return experience;
+  }, []);
   const [mode, setMode] = useState(() =>
     new URLSearchParams(location.search).get("mode") === "blush"
       ? "blush"
@@ -475,10 +480,10 @@ function App() {
     const node = stageRef.current;
     const observer = new ResizeObserver(([entry]) => {
       const { width, height } = entry.contentRect;
-      const scale = width / 3840;
+      const scale = width / WALL_OUTPUT_WIDTH;
       nativeRef.current.style.transform = `scale(${scale})`;
-      nativeRef.current.style.left = `${(width - 3840 * scale) / 2}px`;
-      nativeRef.current.style.top = `${(height - 1080 * scale) / 2}px`;
+      nativeRef.current.style.left = `${(width - WALL_OUTPUT_WIDTH * scale) / 2}px`;
+      nativeRef.current.style.top = `${(height - WALL_OUTPUT_HEIGHT * scale) / 2}px`;
     });
     observer.observe(node);
     return () => observer.disconnect();
@@ -661,7 +666,7 @@ function App() {
                   <RefreshCw size={12} />
                   {source === "kinect" ? "Kinect settings" : trackerStatus?.busy ? "Scanning…" : "Rescan cameras"}
                 </button>
-                <span className="resolution">3840 × 1080</span>
+                <span className="resolution">{WALL_OUTPUT_WIDTH} × {WALL_OUTPUT_HEIGHT}</span>
                 <span className="toolbar-separator" />
                 <button
                   className={
@@ -684,7 +689,10 @@ function App() {
                 </button>
               </div>
             </div>
-            <div className="stage" ref={stageRef}>
+            <div className="stage" ref={stageRef} style={{
+              "--wall-width": WALL_OUTPUT_WIDTH,
+              "--wall-height": WALL_OUTPUT_HEIGHT,
+            }}>
               <div className="native-surface" ref={nativeRef}>
                 <RenderBoundary onError={onReady}>
                   <Starfield
@@ -1300,6 +1308,9 @@ const renderMode = params.get("mode") === "blush" ? "blush" : "pulse";
 const profile = wallRenderProfile(params.get("render"), renderMode, {
   layoutGuides: params.has("layoutGuides"),
   alignmentGuides: params.has("alignmentGuides"),
+  separateWalls: params.has("separateWalls"),
+  nativePlate: params.has("nativePlate"),
+  loopSeconds: Number(params.get("loopSeconds")),
 });
 createRoot(document.getElementById("root")).render(profile
   ? <WallRender profile={profile} mode={renderMode} offlineRender={params.has("capture")} />

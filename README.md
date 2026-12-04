@@ -8,8 +8,8 @@ through lunar violet to rose, with **Lunar eclipse**, **Moonrise**, and **Blush*
 The default is 90,000 particles; the studio exposes
 15,000–150,000, field strength/radius, sky rotation, exposure, palettes, and three presets.
 
-The **canvas backing buffer is always 3840 × 1080** at DPR 1. The studio scales its preview
-with CSS. **Launch output**, `H`, or `/?output` opens a clean 32:9 view, letterboxed to fit
+The **interactive wall canvas is 3544 × 1080** at DPR 1. The studio scales its preview
+with CSS. **Launch output**, `H`, or `/?output` opens the clean projector view, letterboxed to fit
 other screen shapes. `Space` pauses; `H` returns to the studio. Fullscreen requires a click.
 
 ## Start here
@@ -25,12 +25,17 @@ normal operation works offline. `npm run calib` needs the network to download fa
 
 The verified OBS/NDI route and saved scene collection are in [etc/broadcast](etc/broadcast/README.md). [Kinect v2 setup](etc/broadcast/KINECT-V2.md) covers the infrared and depth input and how to use it with the wall.
 
+## Bottle Lab
+
+Open `/bottle-lab/` to inspect a centered subject against its matching wall background.
+The lab has its own Leva controls and a test shadow light. Use Copy settings to save a comparison.
+
 ## Experiences
 
 The **Pulse / Blush** switch above the preview selects the visual mode. Pulse retains the
 starfield, moon and fragrance interactions below. Blush is a separate magenta / pale-pink
 fluid field, based on the supplied Blush reference. `/?mode=blush&output` opens its clean
-3840 × 1080 output directly; `/?mode=pulse&output` opens Pulse.
+3544 × 1080 output directly; `/?mode=pulse&output` opens Pulse.
 
 Pulse's rigged astronaut swims toward a guest with slow arm strokes, a reaching hand,
 trailing legs, and gentle banking. A centre-to-edge crossing takes at least 15 seconds.

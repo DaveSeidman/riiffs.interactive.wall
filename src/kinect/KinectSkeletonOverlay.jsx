@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from "react";
-import { DEFAULT_OUTPUT, KINECT_OUTPUT_HEIGHT, KINECT_OUTPUT_WIDTH, renderPoses } from "./render-poses.js";
+import { DEFAULT_OUTPUT, renderPoses } from "./render-poses.js";
+import { WALL_OUTPUT_HEIGHT, WALL_OUTPUT_WIDTH } from "../experience/wall-output.js";
 
 export default function KinectSkeletonOverlay({ engine }) {
   const canvas = useRef(null);
@@ -27,5 +28,5 @@ export default function KinectSkeletonOverlay({ engine }) {
     paint();
     return () => cancelAnimationFrame(raf);
   }, [engine]);
-  return <canvas ref={canvas} className="kinect-skeleton-overlay" width={KINECT_OUTPUT_WIDTH} height={KINECT_OUTPUT_HEIGHT} aria-hidden="true" />;
+  return <canvas ref={canvas} className="kinect-skeleton-overlay" width={WALL_OUTPUT_WIDTH} height={WALL_OUTPUT_HEIGHT} aria-hidden="true" />;
 }

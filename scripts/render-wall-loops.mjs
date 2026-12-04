@@ -13,6 +13,8 @@ const output = process.env.LUNAR_RENDER_DIR;
 const hapEncoder = process.env.LUNAR_HAP_ENCODER;
 const savedCaptures = process.env.LUNAR_SAVED_CAPTURES;
 const alignmentGuides = process.env.LUNAR_RENDER_ALIGNMENT === "1";
+const nativePlate = process.env.LUNAR_RENDER_NATIVE_PLATE === "1";
+const separateWalls = nativePlate || process.env.LUNAR_RENDER_SEPARATE_WALLS === "1";
 const seconds = Number(process.env.LUNAR_RENDER_SECONDS || 120);
 const fps = 30, fade = 2;
 const workers = Number(process.env.LUNAR_RENDER_WORKERS || 1);
@@ -185,7 +187,8 @@ function run(command, args) {
   });
 }
 
-async function finish(job, path, { width, height, panel }, mode) {
+async function finish(job, path, { width, height, panel, wallPanels: layoutPanels }, mode) {
+  const wallPanels = nativePlate ? null : layoutPanels;
   const raw = JSON.parse(await run("ffprobe", ["-v", "error", "-count_packets", "-show_streams", "-show_format", "-of", "json", path]));
   const source = raw.streams.find(s => s.codec_type === "video");
   let duration = Number(raw.format.duration) || Number(source?.duration);
@@ -209,30 +212,42 @@ async function finish(job, path, { width, height, panel }, mode) {
     `[headSrc]trim=end_frame=${first},setpts=PTS-STARTPTS[head]`,
     `[tail][head]blend=all_expr='A*(1-N/${first+1})+B*N/${first+1}'[seam]`,
     "[body][seam]concat=n=2:v=1:a=0[out]",
-  ].join(";");
+  ];
   const extension = hapEncoder ? "mov" : "mp4";
   const codecOptions = hapEncoder
     ? ["-c:v", "hap", "-format", "hap", "-chunks", "8", "-threads", "4"]
     : ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-threads", "4", "-pix_fmt", "yuv420p"];
-  const staged = join(scratch, `${job}.${extension}`);
+  const files = (wallPanels ?? [{ panel, width }]).map(({ panel: name, width }, index) => {
+    const fileName = `lunar-${name}-${mode}.${extension}`;
+    return { width, fileName, staged: join(scratch, fileName), stream: wallPanels ? `wall${index}` : "out" };
+  });
+  if (wallPanels) {
+    filter.push(`[out]split=${files.length}${files.map((_, i) => `[crop${i}]`).join("")}`);
+    wallPanels.forEach(({ width, x }, i) => filter.push(`[crop${i}]crop=${width}:${height}:${x}:0[${files[i].stream}]`));
+  }
   await run(hapEncoder || "ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-i", path, "-filter_complex_threads", "2",
-    "-filter_complex", filter, "-map", "[out]", "-an", ...codecOptions, "-movflags", "+faststart", staged]);
-  const result = JSON.parse(await run("ffprobe", ["-v", "error", "-show_streams", "-of", "json", staged]));
-  const [video] = result.streams;
-  if (result.streams.length !== 1 || video.codec_type !== "video" || video.width !== width ||
-      video.height !== height || Number(video.nb_frames) !== seconds * fps || Math.abs(Number(video.duration) - seconds) > .001)
-    throw new Error(`Unexpected finished video properties for ${job}`);
-  const folder = resolve(output ?? join("renders", panel === "full-bleed" ? "full-bleed" : "segmented"));
+    "-filter_complex", filter.join(";"), ...files.flatMap(({ stream, staged }) =>
+      ["-map", `[${stream}]`, "-an", ...codecOptions, "-movflags", "+faststart", staged])]);
+  await Promise.all(files.map(async ({ staged, width, fileName }) => {
+    const result = JSON.parse(await run("ffprobe", ["-v", "error", "-show_streams", "-of", "json", staged]));
+    const [video] = result.streams;
+    if (result.streams.length !== 1 || video.codec_type !== "video" || video.width !== width ||
+        video.height !== height || Number(video.nb_frames) !== seconds * fps || Math.abs(Number(video.duration) - seconds) > .001)
+      throw new Error(`Unexpected finished video properties for ${fileName}`);
+  }));
+  const folder = resolve(output ?? join("renders", panel === "full-bleed" && !wallPanels ? "full-bleed" : "segmented"));
   await mkdir(folder, { recursive: true });
-  const file = join(folder, `lunar-${panel}-${mode}.${extension}`);
-  await rename(staged, file);
-  console.log(`${job}: finished ${width}x${height}, ${seconds}s, ${fps}fps (${Math.round((await stat(file)).size / 1e6)} MB)`);
+  for (const { staged, fileName, width } of files) {
+    const file = join(folder, fileName);
+    await rename(staged, file);
+    console.log(`${job}: finished ${fileName} ${width}x${height}, ${seconds}s, ${fps}fps (${Math.round((await stat(file)).size / 1e6)} MB)`);
+  }
 }
 
 async function render(job) {
   const mode = job.endsWith("-blush") ? "blush" : "pulse";
   const wall = job.slice(0, -(mode.length + 1));
-  const profile = wallRenderProfile(wall, mode);
+  const profile = wallRenderProfile(wall, mode, { separateWalls, nativePlate, loopSeconds: seconds });
   const offline = profile.width > 4096;
   if (savedCaptures) {
     await finish(job, join(savedCaptures, `${job}.capture`), profile, mode);
@@ -253,7 +268,8 @@ async function render(job) {
     await cdp.call("Emulation.setDeviceMetricsOverride", {
       width: profile.width, height: profile.height, deviceScaleFactor: 1, mobile: false,
     });
-    const loaded = await cdp.call("Page.navigate", { url: `${origin}/?render=${wall}&mode=${mode}${offline ? "&capture" : ""}${alignmentGuides ? "&alignmentGuides" : ""}` });
+    const layout = nativePlate ? "&nativePlate" : separateWalls ? "&separateWalls" : "";
+    const loaded = await cdp.call("Page.navigate", { url: `${origin}/?render=${wall}&mode=${mode}&loopSeconds=${seconds}${offline ? "&capture" : ""}${alignmentGuides ? "&alignmentGuides" : ""}${layout}` });
     if (loaded.errorText) throw new Error(loaded.errorText);
     for (let i = 0; i < 40; i++) {
       await new Promise(resolve => setTimeout(resolve, 500));

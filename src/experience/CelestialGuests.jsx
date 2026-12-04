@@ -9,9 +9,8 @@ import { AstronautSwimmer } from './astronaut-rig.js';
 import { AstronautAttitude } from './astronaut-attitude.js';
 import { prepareAstronautMaterial } from './astronaut-materials.js';
 import AstronautVapor from './AstronautVapor.jsx';
-import { lavaPlanetGeometry } from './lava-planet-geometry.js';
+import { lavaPlanetGeometry, lavaPlanetSiteTexture } from './lava-planet-geometry.js';
 import { EclipseMotion, ECLIPSE_RADIUS_FRACTION } from './eclipse-motion.js';
-import { clearEclipsePair } from './eclipse-clearance.js';
 import { widePulseMoons } from './wall-render.js';
 
 function AstronautModel({ engine, screenBounds }) {
@@ -75,43 +74,69 @@ export function Astronaut({engine,screenBounds}) {
 // The bodies are true opaque spheres. Only the surrounding corona uses a billboard.
 const eclipseVertex = `varying vec2 vUv;
 void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`;
-const planetVertex = `
-attribute float aEdge,aRock;
-varying vec3 vGlobe,vNormal,vView;varying float vEdge,vRock;
+export const planetVertex = `
+varying vec3 vGlobe,vView;
+varying mat3 vViewRotation;
 void main(){
- vGlobe=position;vNormal=normalize(normalMatrix*normal);vEdge=aEdge;vRock=aRock;
+ vGlobe=position;
+ vViewRotation=mat3(normalize(modelViewMatrix[0].xyz),normalize(modelViewMatrix[1].xyz),normalize(modelViewMatrix[2].xyz));
  vec4 mv=modelViewMatrix*vec4(position,1.);vView=-mv.xyz;gl_Position=projectionMatrix*mv;
 }`;
-const planetFragment = `
-uniform float time;
-varying vec3 vGlobe,vNormal,vView;varying float vEdge,vRock;
+export const planetFragment = `
+uniform sampler2D uSites;
+varying vec3 vGlobe,vView;
+varying mat3 vViewRotation;
+vec2 crackField(vec3 globe,out vec3 gradient){
+ vec3 point=globe*4.4,cell=floor(point);
+ float first=100.,second=100.,rock=0.;
+ vec3 closest=vec3(0.),runnerUp=vec3(0.);
+ for(int z=-1;z<=1;z++)for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){
+   vec3 site=cell+vec3(float(x),float(y),float(z));
+   vec3 index=site+6.;
+   vec2 uv=(vec2(index.x+index.y*13.,index.z)+.5)/vec2(169.,13.);
+   vec3 jitter=texture2D(uSites,uv).rgb;
+   vec3 delta=site+jitter-point;
+   float d=dot(delta,delta);
+   if(d<first){second=first;runnerUp=closest;first=d;closest=delta;rock=jitter.x;}
+   else if(d<second){second=d;runnerUp=delta;}
+ }
+ gradient=4.4*(closest*inversesqrt(max(first,1e-6))-runnerUp*inversesqrt(max(second,1e-6)));
+ return vec2(sqrt(second)-sqrt(first),rock);
+}
 void main(){
- vec3 globe=normalize(vGlobe),normal=normalize(vNormal),view=normalize(vView);
+ vec3 globe=normalize(vGlobe),view=normalize(vView),slope;
+ vec2 field=crackField(globe,slope);
+ float edge=field.x,rock=mix(.5,field.y,smoothstep(.022,.215,edge));
+ // Shade the rounded bevel from the continuous field instead of the mesh normals.
+ float bevel=clamp((edge-.022)/.193,0.,1.);
+ float heightSlope=(.033+field.y*.032)*30.*bevel*bevel*(1.-bevel)*(1.-bevel)/.193;
+ vec3 tangentSlope=slope-globe*dot(globe,slope);
+ vec3 normal=normalize(vViewRotation*(globe-tangentSlope*heightSlope*.78));
  vec3 key=normalize(mat3(viewMatrix)*vec3(-.6,.85,.6));
  float diffuse=max(0.,dot(normal,key)),rim=pow(1.-max(0.,dot(normal,view)),3.);
- float aa=max(fwidth(vEdge),.004);
- float fissure=1.-smoothstep(.025-aa,.075+aa,vEdge);
- float bevelGlow=exp(-vEdge*24.);
+ float aa=max(fwidth(edge),.004);
+ float fissure=1.-smoothstep(.025-aa,.075+aa,edge);
+ float bevelGlow=exp(-edge*24.);
  // Attenuate texture frequencies smaller than a screen pixel. Unfiltered grain
  // flickers as the raised plates rotate and bloom magnifies those highlights.
  vec3 grainPhase=globe*vec3(170.,193.,157.);
  vec3 footprint=fwidth(grainPhase);
  vec3 grainWave=sin(grainPhase)*exp(-.5*footprint*footprint);
  float grain=.5+.5*grainWave.x*grainWave.y*grainWave.z;
- vec3 crust=mix(vec3(.006,.008,.018),vec3(.045,.028,.085),vRock);
+ vec3 crust=mix(vec3(.006,.008,.018),vec3(.045,.028,.085),rock);
  crust*=.24+diffuse*1.5;crust+=vec3(.15,.11,.33)*pow(diffuse,5.)*.5;
  crust*=.85+grain*.15;
  float gradient=clamp(globe.x*.38+globe.y*.28+.5,0.,1.);
  vec3 lava=mix(vec3(.18,.06,1.),vec3(1.,.025,.3),smoothstep(0.,.55,gradient));
  lava=mix(lava,vec3(1.,.42,.025),smoothstep(.4,1.,gradient));
- float core=1.-smoothstep(.006,.028,vEdge);
+ float core=1.-smoothstep(max(0.,.006-aa),.028+aa,edge);
  lava=mix(lava,lava+vec3(.8,.45,.15),core*.55);
  lava*=1.7; // Constant emission: rotation should not introduce rhythmic brightness pulses.
  vec3 color=mix(crust,lava,fissure)+lava*bevelGlow*.12;
  color+=vec3(.15,.17,.5)*rim*(.15+diffuse*.55);
  gl_FragColor=vec4(color,1.);
 }`;
-const moonVertex = `
+export const moonVertex = `
 varying vec3 vNormal,vView;
 varying vec2 vMoonUv;
 void main(){
@@ -121,7 +146,7 @@ void main(){
  vView=-mv.xyz;
  gl_Position=projectionMatrix*mv;
 }`;
-const moonFragment = `
+export const moonFragment = `
 uniform float uSunOffset;
 uniform sampler2D uMoonHeight;
 varying vec3 vNormal,vView;
@@ -196,55 +221,52 @@ function EclipseBodies({ engine, plate, astronautBounds }) {
   const corona=useRef(),sun=useRef(),moon=useRef();
   const moonHeight=useLoader(THREE.TextureLoader,`${import.meta.env.BASE_URL}textures/moon-height.jpg`);
   const motion=useMemo(()=>new EclipseMotion(),[]);
-  const offset=useRef({x:0,y:0});
   const uniforms=useMemo(()=>({time:{value:0},uWall:{value:new THREE.Vector2()},
     uSun:{value:new THREE.Vector2()},uMoon:{value:new THREE.Vector2()},uRadius:{value:1}}),[]);
   const planetGeometry=useMemo(()=>lavaPlanetGeometry(),[]);
   useEffect(()=>()=>planetGeometry.dispose(),[planetGeometry]);
-  const planetUniforms=useMemo(()=>({time:{value:0}}),[]);
+  const planetUniforms=useMemo(()=>({uSites:{value:lavaPlanetSiteTexture()}}),[]);
   const moonUniforms=useMemo(()=>({uSunOffset:{value:0},uMoonHeight:{value:moonHeight}}),[moonHeight]);
   useFrame((_,dt)=>{
+    const { width, height } = engine.wall;
+    let sunCenter, moonCenter, radius, time;
     if (plate) {
-      const t = engine.skyTime;
-      const { sun: cracked, moon: silhouette } = widePulseMoons(t, plate);
-      const pixel = engine.wall.height / plate.height;
-      for (const [body, target, z] of [[sun.current, cracked, 0], [moon.current, silhouette, .6]]) {
-        screenToWorld({ x: (target.x - plate.width / 2) * pixel, y: (plate.height / 2 - target.y) * pixel }, z, body.position);
-        body.scale.setScalar(target.radius * pixel * depthScale(z));
-      }
-      const orbit = t * 2 * Math.PI / plate.pulseSweep.loopSeconds;
-      sun.current.rotation.set(.23 + Math.sin(orbit * 2) * .08, orbit * 3, .38, 'ZXY');
-      moon.current.rotation.set(.12 * Math.sin(orbit), orbit, .15 * Math.cos(orbit * 2));
-      moonUniforms.uSunOffset.value = Math.tanh((cracked.x - silhouette.x) / 200);
-      return;
+      time = engine.skyTime;
+      const { sun: cracked, moon: silhouette } = widePulseMoons(time, plate);
+      const pixel = height / plate.height;
+      sunCenter = { x: (cracked.x - plate.width / 2) * pixel, y: (plate.height / 2 - cracked.y) * pixel };
+      moonCenter = { x: (silhouette.x - plate.width / 2) * pixel, y: (plate.height / 2 - silhouette.y) * pixel };
+      radius = cracked.radius * pixel;
+      const orbit = time * 2 * Math.PI / plate.pulseSweep.loopSeconds;
+      sun.current.rotation.set(.23 + Math.sin(orbit * 2) * .08, orbit * (plate.wallPanels ? 1 : 3), .38, 'ZXY');
+      moon.current.rotation.set(.12 * Math.sin(orbit), plate.wallPanels ? .25 * Math.sin(orbit) : orbit, .15 * Math.cos(orbit * 2));
+    } else {
+      const framing = engine.source === 'kinect' ? engine.kinectOutputFraming : null;
+      const m = motion.update(engine.people, engine.wall, dt, engine.paused, framing, astronautBounds?.current);
+      sunCenter = m.sun;
+      moonCenter = m.moon;
+      radius = height * ECLIPSE_RADIUS_FRACTION;
+      time = m.time;
+      // Angular velocity gently ramps up from rest.
+      const spin = time - 2 * (1 - Math.exp(-time / 2));
+      sun.current.rotation.set(.23, spin * .17, .38, 'ZXY');
+      moon.current.rotation.set(spin * .009, spin * .012, 0);
+      sun.current.userData.eclipse = { controlled: m.controlled, alignment: m.alignment };
     }
-    const framing=engine.source==='kinect' ? engine.kinectOutputFraming : null;
-    const m=motion.update(engine.people,engine.wall,dt,engine.paused,framing);
-    const radius=engine.wall.height*ECLIPSE_RADIUS_FRACTION;
-    if (!engine.paused) {
-      offset.current=clearEclipsePair(m.sun,m.moon,radius*1.16,astronautBounds.current,engine.wall,offset.current,Math.min(dt,.05));
-    }
-    const sunCenter={x:m.sun.x+offset.current.x,y:m.sun.y+offset.current.y};
-    const moonCenter={x:m.moon.x+offset.current.x,y:m.moon.y+offset.current.y};
-    const liveUniforms=corona.current.material.uniforms;
-    liveUniforms.time.value=m.time;
-    liveUniforms.uWall.value.set(engine.wall.width,engine.wall.height);
-    liveUniforms.uSun.value.set(sunCenter.x,sunCenter.y);liveUniforms.uMoon.value.set(moonCenter.x,moonCenter.y);
     // Match the raised crust, rather than the old unit-sphere silhouette.
     const outerRadius=radius*1.08;
-    liveUniforms.uRadius.value=outerRadius;
-    corona.current.scale.set(engine.wall.width*depthScale(-.5),engine.wall.height*depthScale(-.5),1);
+    const coronaUniforms = corona.current.material.uniforms;
+    coronaUniforms.time.value = time;
+    coronaUniforms.uWall.value.set(width, height);
+    coronaUniforms.uSun.value.set(sunCenter.x, sunCenter.y);
+    coronaUniforms.uMoon.value.set(moonCenter.x, moonCenter.y);
+    coronaUniforms.uRadius.value = outerRadius;
+    corona.current.scale.set(width * depthScale(-.5), height * depthScale(-.5), 1);
     screenToWorld(sunCenter,0,sun.current.position);
     screenToWorld(moonCenter,.6,moon.current.position);
     sun.current.scale.setScalar(radius*depthScale(0));
     moon.current.scale.setScalar(outerRadius*(.855/.83)*depthScale(.6));
-    // Angular velocity gently ramps up from rest; the material stays in object space.
-    const spin=m.time-2*(1-Math.exp(-m.time/2));
-    sun.current.rotation.set(.23,spin*.17,.38,'ZXY');
-    moon.current.rotation.set(spin*.009,spin*.012,0);
-    sun.current.material.uniforms.time.value=m.time;
-    moon.current.material.uniforms.uSunOffset.value=Math.tanh((m.sun.x-m.moon.x)/(radius*2));
-    sun.current.userData.eclipse={controlled:m.controlled,alignment:m.alignment};
+    moon.current.material.uniforms.uSunOffset.value = Math.tanh((sunCenter.x - moonCenter.x) / (radius * 2));
   });
   return <group name="PoseControlledEclipse">
     <mesh ref={sun} name="CrustedGasPlanet" geometry={planetGeometry}>
@@ -256,11 +278,11 @@ function EclipseBodies({ engine, plate, astronautBounds }) {
       <shaderMaterial vertexShader={moonVertex} fragmentShader={moonFragment}
         uniforms={moonUniforms} toneMapped={false}/>
     </mesh>
-    {!plate && <mesh ref={corona} position={[0,0,-.5]} name="EclipseCorona">
+    <mesh ref={corona} position={[0,0,-.5]} name="EclipseCorona">
       <planeGeometry args={[1,1]}/>
       <shaderMaterial vertexShader={eclipseVertex} fragmentShader={eclipseFragment}
         uniforms={uniforms} transparent depthWrite={false} toneMapped={false}/>
-    </mesh>}
+    </mesh>
   </group>;
 }
 export function Eclipse({ engine, plate, astronautBounds }) {

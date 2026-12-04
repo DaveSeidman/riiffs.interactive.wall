@@ -1,15 +1,15 @@
 # Working wall broadcast
 
-Saved 2026-11-17 after the user confirmed successful wall output.
+Saved 2026-11-17 after the user confirmed successful wall output. The saved profile and scene bounds now target the native 3544 × 1080 projector raster.
 
 Chrome fullscreen Blush → OBS native macOS window capture → DistroAV NDI main output → WATCHOUT.
 
 - App URL is http://127.0.0.1:8081/?mode=blush&source=live&output
-- OBS profile is Lunar NDI 3840x1080.
+- OBS profile is Lunar NDI 3544x1080.
 - OBS scene collection and scene are Lunar Wall Output.
 - Source is Chrome Blush canvas, using macOS Screen Capture in Window mode.
-- Base canvas and output are 3840 × 1080, 30 fps.
-- Source bounds scale to the outer bounds and crop to 3840 × 1080.
+- Base canvas and output are 3544 × 1080, 30 fps.
+- Source bounds scale to the outer bounds and crop to 3544 × 1080.
 - Cursor capture is disabled and source audio is muted.
 - DistroAV Main Output is enabled with name OBS PGM.
 - WATCHOUT source is DAVES-MACBOOK-PRO-2.LOCAL (OBS PGM).
@@ -26,7 +26,7 @@ The saved scene collection is Lunar-Wall-Output.json. It can be imported through
 6. Confirm the Video settings above and enable DistroAV Main Output named OBS PGM through OBS Tools.
 7. Select OBS PGM in WATCHOUT and verify motion on the wall.
 
-The successful capture was received locally as 3840 × 1080 UYVY at 30 fps, and the user confirmed the wall looked correct. Native window capture scales the visible Chrome image into the output. The app has a 3840 × 1080 backing canvas, but the captured desktop image can be smaller, so this route does not guarantee a one-to-one capture of all canvas pixels.
+The successful capture was received locally as 3840 × 1080 UYVY at 30 fps, and the user confirmed the wall looked correct. Native window capture scales the visible Chrome image into the output. The app has a 3544 × 1080 backing canvas, but the captured desktop image can be smaller, so this route does not guarantee a one-to-one capture of all canvas pixels.
 
 During setup OBS crashed in Qt accessibility while closing an import dialog, and another report involved embedded Chromium. The working scene uses native window capture. NDI Scan Converter was running but OBS PGM was the verified sender.
 

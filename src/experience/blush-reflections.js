@@ -36,7 +36,7 @@ export function createBlushReflections(renderer) {
   }
 }
 
-export function applyBlushReflections(root, texture) {
+export function applyBottleReflections(root, texture) {
   root?.traverse(object => {
     if (!object.isMesh || !['glass', 'liquid', 'shimmer'].includes(object.userData.role)) return;
     for (const material of [object.material].flat()) {

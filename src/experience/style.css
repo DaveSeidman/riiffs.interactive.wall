@@ -353,19 +353,19 @@ h1 > span {
 .stage {
   position: relative;
   width: 100%;
-  aspect-ratio: 32/9;
+  aspect-ratio: var(--wall-width) / var(--wall-height);
   background: #040616;
   overflow: hidden;
 }
 .native-surface {
   position: absolute;
-  width: 3840px;
-  height: 1080px;
+  width: calc(var(--wall-width) * 1px);
+  height: calc(var(--wall-height) * 1px);
   transform-origin: top left;
 }
 .native-surface > div {
-  width: 3840px !important;
-  height: 1080px !important;
+  width: 100% !important;
+  height: 100% !important;
 }
 .loading {
   position: absolute;

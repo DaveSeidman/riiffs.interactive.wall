@@ -9,8 +9,9 @@ import {ProductFloor,PRODUCT_FLOOR_FRACTION} from './product-floor.js';
 import {blushBottleFraming,CAMERA_Z,depthScale,screenToWorld} from './scene-space.js';
 import {bodyWallDistance,projectJoint} from './body.js';
 import {smoothMotion} from './smooth-motion.js';
-import {applyBlushReflections,createBlushReflections} from './blush-reflections.js';
+import {applyBottleReflections,createBlushReflections} from './blush-reflections.js';
 import {wideWallBottle} from './wall-render.js';
+import {advanceHeroBottleTilt,heroBottleWobble} from './hero-bottle-motion.js';
 
 function fadeHero(model,opacity){
  model.traverse(o=>{if(o.isMesh)for(const mat of [o.material].flat()){
@@ -32,7 +33,7 @@ function Hero({engine,mode,reflectionMap,extra=0,plate}){
  const model=useMemo(()=>{
   const clone=gltf.scene.clone(true);
   clone.traverse(o=>{if(o.isMesh)o.material=Array.isArray(o.material)?o.material.map(m=>m.clone()):o.material.clone();});
-  prepareBottleMaterials(clone);
+  prepareBottleMaterials(clone,mode);
   conformBottleLabels(clone);
   if(mode==='blush')prepareBlushBottleMaterials(clone);
   const box=new THREE.Box3().setFromObject(clone),center=box.getCenter(new THREE.Vector3());
@@ -40,13 +41,13 @@ function Hero({engine,mode,reflectionMap,extra=0,plate}){
   clone.scale.setScalar(scale);clone.position.copy(center).multiplyScalar(-scale);
   clone.traverse(o=>{if(o.isMesh)for(const m of [o.material].flat()){
    m.userData.heroOpacity=m.opacity;m.userData.heroDepthWrite=m.depthWrite;
-   m.userData.heroCapture=mode==='blush' && ['liquid','shimmer'].includes(o.userData.role);
+   m.userData.heroCapture=['liquid','shimmer'].includes(o.userData.role);
    m.transparent=!m.userData.heroCapture;
   }});
   return clone;
  },[gltf,mode,extra]);
  useEffect(()=>{
-  if(reflectionMap)applyBlushReflections(model,reflectionMap);
+  if(reflectionMap)applyBottleReflections(model,reflectionMap);
  },[model,reflectionMap]);
  const label=useMemo(()=>{
   if(extra||plate)return null;
@@ -66,7 +67,11 @@ function Hero({engine,mode,reflectionMap,extra=0,plate}){
   columns:[.09,.13,.16,.23,.30,.37,.43,.57,.63,.70,.77,.84,.87,.91],
   ...(extra && {wait:.8,fadeIn:2.2,cooldown:2.5}),
  }),[extra,mode]);
- const temp=useMemo(()=>({p:new THREE.Vector3(),s:new THREE.Vector3(),age:0,hold:0,last:null,presence:extra?0:1,side:mode==="pulse"?1:-1}),[extra,mode]);
+ const temp=useMemo(()=>({
+  p:new THREE.Vector3(),s:new THREE.Vector3(),hold:0,last:null,presence:extra?0:1,
+  side:mode==="pulse"?1:-1,appearance:0,poseAge:0,tilt:{pitch:0,yaw:0,roll:0},
+ }),[extra,mode]);
+ const phase=mode==='blush' ? 2.6 : .8;
  useFrame((_,delta)=>{
   if(plate){
    const bottle=wideWallBottle(engine.skyTime,plate.wideLayout,mode);
@@ -78,11 +83,12 @@ function Hero({engine,mode,reflectionMap,extra=0,plate}){
    root.current.scale.setScalar(plate.height*.49*pixel*depthScale(3)/.88);
    const viewerYaw=Math.atan2(-position.x,CAMERA_Z-position.z);
    const pitch=mode==='blush' ? .16 : -.10;
-   pose.current.rotation.set(pitch,viewerYaw-.31+.24*Math.sin(bottle.age*.31),-.12+.065*Math.sin(bottle.age*.36),'YXZ');
+   const wobble=heroBottleWobble(phase+bottle.start*.34,bottle.age);
+   pose.current.rotation.set(pitch+wobble.pitch,viewerYaw-.24+wobble.yaw,-.06+wobble.roll,'YXZ');
    fadeHero(model,bottle.opacity);
    return;
   }
-  const dt=engine.paused?0:Math.min(delta,.05);temp.age+=dt;
+  const dt=engine.paused?0:Math.min(delta,.05);
   const closeGuests=extra ? engine.people.filter(person=>bodyWallDistance(person,engine.wall)<Math.min(2.2,engine.wall.far)).length : 0;
   if(extra)smoothMotion(temp,"presence",Number(closeGuests>extra),dt,4);
   if(extra && temp.presence<.002 && closeGuests<=extra){
@@ -115,7 +121,10 @@ function Hero({engine,mode,reflectionMap,extra=0,plate}){
   if(temp.last)obstacles.push(temp.last);
   const previous=state.slot;
   const m=state.update(obstacles,engine.wall,dt,engine.paused,extra ? 0 : temp.side,true);
-  if(m.slot!==previous){temp.hold=0;temp.last=null;}
+  if(m.slot!==previous){
+   temp.hold=0;temp.last=null;temp.appearance++;temp.poseAge=0;
+   temp.tilt={pitch:0,yaw:0,roll:0};
+  }
   const opacity=(m.opacity??0)*temp.presence;
   root.current.visible=!!m.slot&&opacity>.002;
   root.current.userData.slot=m.slot;
@@ -130,17 +139,19 @@ function Hero({engine,mode,reflectionMap,extra=0,plate}){
    const y=Math.min(m.slot.y,yLimit);
    screenToWorld({x:m.slot.x,y:y+(mode==='blush'?0:.09)},framing?.z??3,p);
    root.current.scale.setScalar(scale);
-  }
- const pitch=mode==='blush'?.29:-.12;
- const position=root.current.position;
- const viewerYaw=Math.atan2(-position.x,CAMERA_Z-position.z);
- const yaw=mode==='blush'
-  ? viewerYaw-.39+Math.sin(temp.age*.38)*.19
-  : -.32+temp.age*Math.PI/24;
- pose.current.rotation.set(pitch+Math.sin(temp.age*.17)*.025,yaw,-.16+Math.sin(temp.age*.11)*.025,mode==='blush'?'YXZ':'XYZ');
-  if(m.slot){
+   temp.poseAge+=dt;
+   const wobble=heroBottleWobble(phase+temp.appearance*2.4+extra*1.83,temp.poseAge);
+   advanceHeroBottleTilt(temp.tilt,m.slot.x,p.y/depthScale(p.z),engine.wall,engine.flowImpulses,dt);
+   const pitch=mode==='blush'?.25:-.10;
+   const viewerYaw=Math.atan2(-p.x,CAMERA_Z-p.z);
+   pose.current.rotation.set(
+    pitch+wobble.pitch+temp.tilt.pitch,
+    viewerYaw-.24+wobble.yaw+temp.tilt.yaw,
+    -.06+wobble.roll+temp.tilt.roll,
+    'YXZ',
+   );
    floor.apply(root.current,engine.wall.height);
-   root.current.userData.slot={...m.slot,y:position.y/depthScale(position.z)};
+   root.current.userData.slot={...m.slot,y:p.y/depthScale(p.z)};
   }
   fadeHero(model,opacity);
   if(title.current)title.current.material.opacity=opacity*.85;
@@ -154,14 +165,17 @@ function Hero({engine,mode,reflectionMap,extra=0,plate}){
 }
 export default function ModeProducts({engine,mode,showcase=0,plate}){
  const index=mode==='pulse'?0:1;
- const {gl}=useThree();
+ const {gl,scene}=useThree();
  const [reflectionMap,setReflectionMap]=useState(null);
  useEffect(()=>{
-  if(mode!=='blush')return;
+  if (mode==='pulse') {
+   setReflectionMap(scene.environment);
+   return;
+  }
   const target=createBlushReflections(gl);
   setReflectionMap(target.texture);
   return ()=>target.dispose();
- },[gl,mode]);
+ },[gl,scene,mode]);
  if(plate)return <Suspense fallback={null}><Hero engine={engine} mode={mode} plate={plate} reflectionMap={reflectionMap}/></Suspense>;
  return <>
   <ProductBottle engine={engine} index={0} modelIndex={index} reflectionMap={reflectionMap} showcase={showcase} name={`Lunar ${mode==='pulse'?'Pulse':'Blush'}`} color={index?'#e879b4':'#8f7afa'}/>

@@ -2,7 +2,7 @@ import React, { useEffect, useMemo } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import BlushPetals from "./BlushPetals.jsx";
-import { SkeletonFlow, MAX_FLOW_POINTS } from "./fluid-motion.js";
+import { MAX_FLOW_POINTS } from "./fluid-motion.js";
 import {
   fluidVertex,
   fluidShaders,
@@ -33,7 +33,6 @@ class FluidField {
       throw new Error("Blush requires floating-point WebGL2 render targets.");
     this.renderer = renderer;
     this.initialized = false;
-    this.motion = new SkeletonFlow();
     this.geometry = new THREE.PlaneGeometry(2, 2);
     this.camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
     this.scene = new THREE.Scene();
@@ -202,19 +201,8 @@ class FluidField {
         this.draw("seedDust", this.dust.read);
         this.initialized = true;
       }
-      if (engine.paused) {
-        this.motion.reset();
-      } else {
-        const sampleTime =
-          engine.source === "live" || engine.source === "kinect"
-            ? engine.liveAt / 1000 : engine.time;
-        const impulses = this.motion.sample(
-          engine.people,
-          engine.wall,
-          sampleTime,
-          engine.source,
-          engine.kinectOutputFraming,
-        );
+      if (!engine.paused) {
+        const impulses = engine.flowImpulses;
         this.impulses = impulses;
         u.uRadius.value = settings.fluidRadius / engine.wall.height;
         u.uForce.value = settings.fluidForce;
@@ -302,7 +290,7 @@ class FluidField {
   }
 }
 
-export default function Blush({ engine, settings, renderAspect, wide, ambient }) {
+export default function Blush({ engine, settings, renderAspect, wide, ambient, petals = true }) {
   const { gl } = useThree();
   const field = useMemo(() => new FluidField(gl, renderAspect), [gl, renderAspect]);
   useEffect(() => {
@@ -322,7 +310,7 @@ export default function Blush({ engine, settings, renderAspect, wide, ambient })
         frustumCulled={false}
         renderOrder={-1}
       />
-      <BlushPetals engine={engine} wide={wide} ambient={ambient} />
+      {petals && <BlushPetals engine={engine} wide={wide} ambient={ambient} />}
       <points
         name="BlushDust"
         geometry={field.dustGeometry}

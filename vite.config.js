@@ -47,6 +47,7 @@ export default defineConfig(({ mode }) => {
       rollupOptions: {
         input: {
           experience: resolve("index.html"),
+          bottleLab: resolve("bottle-lab/index.html"),
           tracker: resolve("tracker.html"),
           kinect: resolve("kinect.html"),
         },

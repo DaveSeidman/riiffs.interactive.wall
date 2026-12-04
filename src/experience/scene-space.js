@@ -4,7 +4,9 @@ export const INTERACTION_Z = 2;
 export const MOON_Z = -40;
 export const ASTRONAUT_BACK_Z = -24;
 export const MOON_SIZE_MULTIPLIER = 1.25;
-export const CAMERA_NEAR = 0.1;
+// The closest wall assets are several units from the camera. Spend more of the
+// depth buffer's precision there to keep nearly aligned glass faces stable.
+export const CAMERA_NEAR = 2;
 export const CAMERA_FAR = 100;
 export const interactionDistance = CAMERA_Z - INTERACTION_Z;
 

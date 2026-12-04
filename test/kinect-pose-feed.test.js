@@ -4,6 +4,7 @@ import { ExperienceEngine } from "../src/experience/engine.js";
 import { DEFAULT_WALL, MAX_PEOPLE } from "../src/experience/body.js";
 import { effectProjection } from "../src/experience/effect-projection.js";
 import { SkeletonFlow } from "../src/experience/fluid-motion.js";
+import { WALL_OUTPUT_HEIGHT, WALL_OUTPUT_WIDTH } from "../src/experience/wall-output.js";
 import { kinectPoseFrame } from "../src/kinect/pose-feed.js";
 import { kinectOutputFraming, projector } from "../src/kinect/render-poses.js";
 
@@ -47,9 +48,9 @@ test("Blush draws Kinect wakes at the framed preview position", () => {
   wrist[0] += .06;
   wrist[1] -= .03;
   const [wake] = sample(1.04, framing);
-  const [x, y] = projector(3840, 1080, framing)(wrist);
-  assert.ok(Math.abs(wake.u - x / 3840) < 1e-9);
-  assert.ok(Math.abs(wake.v - (1 - y / 1080)) < 1e-9);
+  const [x, y] = projector(WALL_OUTPUT_WIDTH, WALL_OUTPUT_HEIGHT, framing)(wrist);
+  assert.ok(Math.abs(wake.u - x / WALL_OUTPUT_WIDTH) < 1e-9);
+  assert.ok(Math.abs(wake.v - (1 - y / WALL_OUTPUT_HEIGHT)) < 1e-9);
   assert.ok(wake.dx < 0 && wake.dy > 0);
   assert.deepEqual(sample(1.04, framing), []);
   assert.deepEqual(sample(1.08, { ...framing, cx: -.9 }), []);

@@ -72,6 +72,78 @@ test("wide Pulse reserves door and corner clearance for the rotating bottle", ()
   }
 });
 
+test("wide Pulse layouts bring matched planets into a visible eclipse", () => {
+  for (const options of [{}, { separateWalls: true }, { nativePlate: true }]) {
+    const plate = wallRenderProfile("full-bleed", "pulse", options);
+    for (const time of [15, 75]) {
+      const { sun, moon } = widePulseMoons(time, plate);
+      assert.equal(sun.radius, moon.radius);
+      assert.equal(sun.y, moon.y);
+      assert.ok(Math.abs(sun.x - moon.x) < 1e-6);
+      const approach = widePulseMoons(time - 1, plate);
+      const departure = widePulseMoons(time + 1, plate);
+      assert.ok((approach.sun.x - approach.moon.x) * (departure.sun.x - departure.moon.x) < 0);
+      assert.ok(Math.abs(departure.sun.x - departure.moon.x) < sun.radius * .1);
+    }
+  }
+});
+
+test("the native full-bleed planets weave and visit both side walls", () => {
+  const plate = wallRenderProfile("full-bleed", "pulse", { nativePlate: true });
+  const [, firstCorner, secondCorner] = plate.logoEdges.map(edge => edge * plate.width);
+  const visited = { sun: new Set(), moon: new Set() };
+  const verticalOrder = new Set();
+  for (let frame = 0; frame < 120 * 30; frame++) {
+    const planets = widePulseMoons(frame / 30, plate);
+    const gap = planets.sun.y - planets.moon.y;
+    if (Math.abs(gap) > 60) verticalOrder.add(Math.sign(gap));
+    for (const [name, { x, y, radius }] of Object.entries(planets)) {
+      assert.ok(x > radius * 1.23 + 20 && x < plate.width - radius * 1.23 - 20);
+      assert.ok(y + radius * 1.12 < plate.height / 2);
+      if (x < firstCorner) visited[name].add("lobby");
+      if (x > secondCorner) visited[name].add("bathrooms");
+    }
+  }
+  assert.equal(visited.sun.size, 2);
+  assert.equal(visited.moon.size, 2);
+  assert.equal(verticalOrder.size, 2);
+});
+
+test("the four-minute plate varies planetary passes and closes the orbit", () => {
+  const options = { nativePlate: true, loopSeconds: 240 };
+  const pulse = wallRenderProfile("full-bleed", "pulse", options);
+  const blush = wallRenderProfile("full-bleed", "blush", options);
+  assert.equal(pulse.pulseSweep.backgroundLoopSeconds, 120);
+  assert.equal(blush.wideLayout.loopSeconds, 240);
+  assert.equal(wideWallBottle(155, blush.wideLayout, "blush")?.start, 149);
+  const orbit = time => widePulseMoons(time, pulse);
+  const [start, end] = [orbit(0), orbit(240)];
+  let previousGap = start.sun.x - start.moon.x;
+  const conjunctions = [];
+  let largestVerticalGap = 0;
+  for (let frame = 1; frame <= 240 * 30; frame++) {
+    const time = frame / 30;
+    const { sun, moon } = orbit(time);
+    const gap = sun.x - moon.x;
+    if (gap * previousGap < 0) {
+      assert.ok(Math.abs(sun.y - moon.y) < 1);
+      conjunctions.push(time);
+    }
+    previousGap = gap;
+    largestVerticalGap = Math.max(largestVerticalGap, Math.abs(sun.y - moon.y));
+    for (const { x, y, radius } of [sun, moon]) {
+      assert.ok(x > radius * 1.23 + 20 && x < pulse.width - radius * 1.23 - 20);
+      assert.ok(y + radius * 1.12 < pulse.height / 2);
+    }
+  }
+  assert.equal(conjunctions.length, 4);
+  assert.ok(Math.abs((conjunctions[1] - conjunctions[0]) - (conjunctions[2] - conjunctions[1])) > 5);
+  assert.ok(largestVerticalGap > 200);
+  for (const body of ["sun", "moon"]) {
+    assert.ok(Math.hypot(start[body].x - end[body].x, start[body].y - end[body].y) < 1e-6);
+  }
+});
+
 test("wide Blush matches the Pulse layout and keeps bottle positions fixed during each appearance", () => {
   const pulse = wallRenderProfile("full-bleed", "pulse", { alignmentGuides: true });
   const blush = wallRenderProfile("full-bleed", "blush", { alignmentGuides: true });
@@ -89,4 +161,36 @@ test("wide Blush matches the Pulse layout and keeps bottle positions fixed durin
     }
     assert.equal(wideWallBottle(start + 12, blush.wideLayout, "blush"), null);
   }
+});
+
+test("separate wall exports keep the Pulse planets on the Left Wall", () => {
+  const options = { separateWalls: true, alignmentGuides: true, layoutGuides: true };
+  const pulse = wallRenderProfile("full-bleed", "pulse", options);
+  const blush = wallRenderProfile("full-bleed", "blush", options);
+  const wide = wallRenderProfile("full-bleed", "pulse");
+  assert.deepEqual(pulse.wallPanels.map(({ x, width }) => [x, width]), [[0, 1920], [1920, 3612], [5532, 1920]]);
+  assert.deepEqual(blush.wallPanels, pulse.wallPanels);
+  assert.equal(pulse.width, 7452);
+  assert.ok(!pulse.alignmentGuides && !pulse.layoutGuides);
+  assert.equal(pulse.pulseSweep.periodFraction, .44);
+  assert.ok(pulse.pulseSweep.softNebula);
+  const [min, max] = [1920, 5532];
+  let travel = 0, formerTravel = 0;
+  for (let i = 1; i <= 120 * 30; i++) {
+    const time = i / 30;
+    const moons = widePulseMoons(time, pulse);
+    for (const { x, radius } of Object.values(moons)) {
+      const extent = radius * 1.24 + 48;
+      assert.ok(x - extent > min && x + extent < max);
+    }
+    assert.equal(moons.sun.y, moons.moon.y);
+    assert.ok(moons.sun.y + moons.sun.radius * 1.16 < pulse.height / 2);
+    travel += Math.abs(moons.sun.x - widePulseMoons((i - 1) / 30, pulse).sun.x);
+    formerTravel += Math.abs(widePulseMoons(time, wide).sun.x - widePulseMoons((i - 1) / 30, wide).sun.x);
+    for (const [mode, profile] of [["pulse", pulse], ["blush", blush]]) {
+      const bottle = wideWallBottle(time, profile.wideLayout, mode);
+      if (bottle) assert.ok(bottle.x - 276 > min && bottle.x + 276 < max);
+    }
+  }
+  assert.ok(travel < formerTravel * .4);
 });
