@@ -167,19 +167,10 @@ function seededRandom(seed) {
   };
 }
 
-export function Stars({ engine, settings, sweep, ambient, cameraLocked = false, cursor, fluidStars = false }) {
+export function Stars({ engine, settings, sweep, ambient, cameraLocked = false, cursor, wakeTexture = null }) {
   const points = useRef();
-  const { gl } = useThree();
   const cursorPresence = useRef(0);
   const starSegments = useRef(new Map());
-  const wake = useMemo(() => {
-    const motion = new StarWake();
-    const texture = new THREE.DataTexture(motion.field, STAR_WAKE_WIDTH, STAR_WAKE_HEIGHT, THREE.RGBAFormat, THREE.FloatType);
-    if (gl.extensions.has('OES_texture_float_linear')) texture.minFilter = texture.magFilter = THREE.LinearFilter;
-    texture.needsUpdate = true;
-    return { motion, texture };
-  }, [gl]);
-  useEffect(() => () => wake.texture.dispose(), [wake]);
   const geometry = useMemo(() => {
     // Neighboring copies of the star tile cover the shot as it travels one tile per loop.
     const sweepCount = Math.round(settings.particles * .15 * (sweep?.periodFraction ?? .5));
@@ -241,8 +232,8 @@ export function Stars({ engine, settings, sweep, ambient, cameraLocked = false, 
       uSkyTile: { value: 10 },
       uOrbitDepth: { value: clipDepth(INTERACTION_Z + 0.15) },
       uCameraLocked: { value: false },
-      uFluidStars: { value: fluidStars },
-      uStarWake: { value: wake.texture },
+      uFluidStars: { value: !!wakeTexture },
+      uStarWake: { value: wakeTexture },
       uStrength: { value: 1 },
       uRadius: { value: 0.5 },
       uExposure: { value: 1 },
@@ -260,12 +251,10 @@ export function Stars({ engine, settings, sweep, ambient, cameraLocked = false, 
       uMid: { value: new THREE.Color(getPalette(settings.palette).mid) },
       uHot: { value: new THREE.Color(getPalette(settings.palette).hot) },
     }),
-    [wake, fluidStars],
+    [wakeTexture],
   );
   useFrame((_, dt) => {
     const u = points.current.material.uniforms;
-    if (fluidStars && !engine.paused && wake.motion.step(engine.flowImpulses, engine.wall, dt))
-      wake.texture.needsUpdate = true;
     u.uCameraLocked.value = cameraLocked;
     u.uSkyAngle.value = engine.skyAngle;
     u.uSweepArch.value = sweep?.archHeight ?? 0;
@@ -474,7 +463,7 @@ function updateInkClouds(clouds, styles, time, wall) {
   });
 }
 
-export function Atmosphere({ engine, settings, sweep, inkClouds = false }) {
+export function Atmosphere({ engine, settings, sweep, wakeTexture = null }) {
   const material = useRef();
   const noise = useMemo(() => {
     const size = 256,
@@ -506,19 +495,19 @@ export function Atmosphere({ engine, settings, sweep, inkClouds = false }) {
       uNebulaPeriod: { value: 0 },
       uNebulaWrapBlend: { value: 0 },
       uSoftNebula: { value: false },
-      uInkClouds: { value: false },
+      uInkClouds: { value: !!wakeTexture },
+      uInkWake: { value: wakeTexture },
       uInkCloud: { value: Array.from({ length: INK_CLOUD_COUNT }, () => new THREE.Vector4()) },
       uInkStyle: { value: Array.from({ length: INK_CLOUD_COUNT }, () => new THREE.Vector4()) },
     }),
-    [],
+    [noise, wakeTexture],
   );
   useFrame(() => {
     const u = material.current.uniforms;
     const palette = getPalette(settings.palette);
     u.uNebula.value = settings.nebula ?? 0.7;
     u.uSoftNebula.value = !!sweep?.softNebula;
-    u.uInkClouds.value = inkClouds;
-    if (inkClouds) updateInkClouds(u.uInkCloud.value, u.uInkStyle.value, engine.skyTime, engine.wall);
+    if (wakeTexture) updateInkClouds(u.uInkCloud.value, u.uInkStyle.value, engine.skyTime, engine.wall);
     u.uSkyAngle.value = sweep ? 0 : engine.skyAngle;
     u.uSkyOffset.value.set(engine.skyView.offsetX, engine.skyView.offsetY);
     if (sweep) {
@@ -557,6 +546,7 @@ export function Atmosphere({ engine, settings, sweep, inkClouds = false }) {
         uniform float uNebulaPeriod,uNebulaWrapBlend;
         uniform bool uSoftNebula;
         uniform bool uInkClouds;
+        uniform sampler2D uInkWake;
         uniform vec4 uInkCloud[${INK_CLOUD_COUNT}],uInkStyle[${INK_CLOUD_COUNT}];
         varying vec2 vUv;
         vec2 gasNoise(vec2 p){
@@ -569,7 +559,7 @@ export function Atmosphere({ engine, settings, sweep, inkClouds = false }) {
           for(int i=0;i<6;i++){sum+=gasNoise(p).r*weight;p=turn*p*2.03+vec2(17.3,9.2);weight*=.5;}
           return sum;
         }
-        vec3 bleedInk(vec2 point) {
+        vec3 bleedInk(vec2 point, vec2 displacement) {
           vec2 grain=point*2.3;
           vec2 turbulence=(gasNoise(grain+7.4)-.5)*.31
             +(gasNoise(grain*2.8+15.6)-.5)*.13;
@@ -578,6 +568,7 @@ export function Atmosphere({ engine, settings, sweep, inkClouds = false }) {
           for(int i=0;i<${INK_CLOUD_COUNT};i++){
             vec4 cloud=uInkCloud[i],style=uInkStyle[i];
             vec2 delta=point-cloud.xy;
+            if(i%2==0)delta-=displacement;
             delta.x*=style.w;
             float radius=cloud.z;
             if(cloud.w<.001 || max(abs(delta.x),abs(delta.y))>radius+.57)continue;
@@ -588,6 +579,23 @@ export function Atmosphere({ engine, settings, sweep, inkClouds = false }) {
             ink+=style.rgb*(body*.042+wash*granulation*.028+rim*.020)*cloud.w;
           }
           return ink*uNebula;
+        }
+        vec3 visitorInk(vec2 point){
+          // Break the wake into irregular pools and pull their grain along with the flow.
+          vec2 grain=point*4.8;
+          vec2 uneven=(gasNoise(grain+37.)-.5)*.23;
+          vec4 wake=texture2D(uInkWake,vUv+uneven/uWall);
+          float energy=length(wake.xy)+.11*length(wake.zw);
+          vec2 displacement=wake.xy*2.7;
+          vec3 ink=bleedInk(point,displacement);
+          if(energy<.001)return ink;
+          vec2 trail=(point-displacement)*6.5;
+          float billow=gasFbm(trail+vec2(35.7,16.));
+          float fibers=gasNoise(trail*2.8+52.).r;
+          float blotch=smoothstep(.30,.68,billow+(fibers-.5)*.085);
+          float pooled=smoothstep(.012,.25,energy)*blotch;
+          vec3 color=mix(vec3(.21,.08,.75),vec3(.69,.09,.46),smoothstep(.3,.73,billow));
+          return ink+color*pooled*uNebula*.072;
         }
         vec3 paintGas(vec2 sky){
           vec2 p=sky/uWall+.5;
@@ -630,7 +638,7 @@ export function Atmosphere({ engine, settings, sweep, inkClouds = false }) {
             gas=paintGas(mat2(c,-s,s,c)*q+uSkyPole);
           }
           vec3 sky=vec3(.001,.0015,.004)+gas;
-          if(uInkClouds)sky+=bleedInk((vUv-.5)*uWall);
+          if(uInkClouds)sky+=visitorInk((vUv-.5)*uWall);
           float luminance=dot(sky,vec3(.2126,.7152,.0722));
           // Tint the sky and nebula without lifting their linear luminance.
           vec3 violet=vec3(2.1,.55,2.2)*luminance;
@@ -639,6 +647,26 @@ export function Atmosphere({ engine, settings, sweep, inkClouds = false }) {
       />
     </mesh>
   );
+}
+
+function InteractivePulseSky({ engine, settings }) {
+  const { gl } = useThree();
+  const wake = useMemo(() => {
+    const motion = new StarWake();
+    const texture = new THREE.DataTexture(motion.field, STAR_WAKE_WIDTH, STAR_WAKE_HEIGHT, THREE.RGBAFormat, THREE.FloatType);
+    if (gl.extensions.has('OES_texture_float_linear')) texture.minFilter = texture.magFilter = THREE.LinearFilter;
+    texture.needsUpdate = true;
+    return { motion, texture };
+  }, [gl]);
+  useEffect(() => () => wake.texture.dispose(), [wake]);
+  useFrame((_, dt) => {
+    if (!engine.paused && wake.motion.step(engine.flowImpulses, engine.wall, dt))
+      wake.texture.needsUpdate = true;
+  }, -2);
+  return <>
+    <Stars engine={engine} settings={settings} wakeTexture={wake.texture} />
+    <Atmosphere engine={engine} settings={settings} wakeTexture={wake.texture} />
+  </>;
 }
 
 function FrameDriver({ engine, settings, wallRender, astronautBounds }) {
@@ -871,8 +899,10 @@ export default function Starfield({
         {!wallRender && <QuietBrandingOverlay engine={engine} mode="blush"/>}
       </group>}
       {(mode==='pulse'||overlap) && <group ref={pulseRoot} name="PulseScene">
-        <Stars engine={engine} settings={settings} sweep={wallRender?.pulseSweep} ambient={!!wallRender} fluidStars={!wallRender} />
-        <Atmosphere engine={engine} settings={settings} sweep={wallRender?.pulseSweep} inkClouds={!wallRender} />
+        {wallRender ? <>
+          <Stars engine={engine} settings={settings} sweep={wallRender.pulseSweep} ambient />
+          <Atmosphere engine={engine} settings={settings} sweep={wallRender.pulseSweep} />
+        </> : <InteractivePulseSky engine={engine} settings={settings} />}
         {!wallRender && <InteractionScene engine={engine} />}
         {(!wallRender || wallRender.pulseProduct) && <ModeProducts engine={engine} mode="pulse" showcase={wallRender?.productArea ?? (wallRender ? 1 : 0)} plate={wallRender?.pulseSweep ? wallRender : undefined} astronautBounds={astronautBounds}/>}
         {(!wallRender || wallRender.pulseSweep) && <Eclipse engine={engine} plate={wallRender} astronautBounds={astronautBounds}/>}

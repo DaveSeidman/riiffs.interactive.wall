@@ -1,34 +1,99 @@
 import {
-  Color, DoubleSide, Float32BufferAttribute, MeshBasicMaterial, MeshPhysicalMaterial, SkinnedMesh,
-  SphereGeometry, Uint16BufferAttribute, Vector3,
+  BufferGeometry, Color, DoubleSide, Float32BufferAttribute, MeshBasicMaterial, MeshPhysicalMaterial, SkinnedMesh,
+  Uint16BufferAttribute, Vector3,
 } from 'three';
 import { bottleFleckFunctions, pulseBottleSparkles } from './pulse-pigment.js';
+
+const VISOR_RECESS = .052;
+const VISOR_WALL = .026;
 
 function preparePulseVisor() {
   const material = new MeshPhysicalMaterial({
     name: 'Pulse visor glass',
-    color: new Color(.88, .91, .99),
+    color: new Color(.90, .69, .99),
     side: DoubleSide,
     transmission: .96,
-    thickness: .047,
+    thickness: VISOR_WALL,
     attenuationColor: new Color(.51, .61, .94),
-    attenuationDistance: .31,
-    roughness: .06,
+    attenuationDistance: .46,
+    roughness: .045,
     ior: 1.46,
-    clearcoat: 1,
-    clearcoatRoughness: .065,
-    envMapIntensity: .65,
+    specularIntensity: .32,
+    specularColor: new Color(.60, .34, 1),
+    clearcoat: .32,
+    clearcoatRoughness: .045,
+    envMapIntensity: .43,
   });
   return material;
+}
+
+function solidVisorGeometry(surface, head) {
+  const { position, normal } = surface.attributes;
+  const count = position.count;
+  const positions = [], normals = [], indices = [];
+  const point = new Vector3(), direction = new Vector3();
+  for (let layer = 0; layer < 2; layer++) {
+    for (let i = 0; i < count; i++) {
+      point.fromBufferAttribute(position, i);
+      direction.fromBufferAttribute(normal, i).normalize();
+      point.addScaledVector(direction, -layer * VISOR_WALL);
+      positions.push(point.x, point.y, point.z);
+      normals.push(...direction.multiplyScalar(layer ? -1 : 1).toArray());
+    }
+  }
+  const rim = new Map();
+  for (let i = 0; i < surface.index.count; i += 3) {
+    const a = surface.index.getX(i), b = surface.index.getX(i + 1), c = surface.index.getX(i + 2);
+    indices.push(a, b, c, c + count, b + count, a + count);
+    for (const [from, to] of [[a, b], [b, c], [c, a]]) {
+      const key = Math.min(from, to) * count + Math.max(from, to);
+      if (!rim.delete(key)) rim.set(key, [from, to]);
+    }
+  }
+  const across = new Vector3(), inward = new Vector3();
+  for (const [from, to] of rim.values()) {
+    const side = [to, from, from + count, to + count];
+    const first = positions.length / 3;
+    point.fromArray(positions, to * 3);
+    across.fromArray(positions, from * 3).sub(point);
+    inward.fromArray(positions, (from + count) * 3).sub(point);
+    direction.crossVectors(across, inward).normalize();
+    for (const i of side) {
+      point.fromArray(positions, i * 3);
+      positions.push(point.x, point.y, point.z);
+      normals.push(direction.x, direction.y, direction.z);
+    }
+    indices.push(first, first + 1, first + 2, first, first + 2, first + 3);
+  }
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('normal', new Float32BufferAttribute(normals, 3));
+  geometry.setIndex(indices);
+  bindToHead(geometry, head);
+  geometry.userData.astronautAccessory = true;
+  return geometry;
+}
+
+function bindToHead(geometry, head) {
+  const count = geometry.getAttribute('position').count;
+  const indices = new Uint16Array(count * 4), weights = new Float32Array(count * 4);
+  for (let i = 0; i < count * 4; i += 4) {
+    indices[i] = head;
+    weights[i] = 1;
+  }
+  geometry.setAttribute('skinIndex', new Uint16BufferAttribute(indices, 4));
+  geometry.setAttribute('skinWeight', new Float32BufferAttribute(weights, 4));
 }
 
 function pulseVisorPigment(center, radii) {
   const depthLight = { value: 1 };
   const material = new MeshPhysicalMaterial({
     name: 'Pulse visor pigment',
-    color: new Color(.01, .008, .024),
-    roughness: .28,
-    envMapIntensity: .16,
+    color: new Color(.002, .001, .008),
+    roughness: .14,
+    specularIntensity: .96,
+    specularColor: new Color(.73, .47, 1),
+    envMapIntensity: .32,
   });
   material.userData.depthLight = depthLight;
   material.customProgramCacheKey = () => 'astronaut-pulse-visor-pigment';
@@ -50,11 +115,11 @@ function pulseVisorPigment(center, radii) {
       ${pulseBottleSparkles}
     ` + shader.fragmentShader.replace('#include <opaque_fragment>', `
       float diagonal=dot(vVisor.xy,vec2(-.58,.79));
-      vec3 pigment=mix(vec3(.008,.027,.34),vec3(.15,.010,.28),smoothstep(-.51,.08,diagonal));
-      pigment=mix(pigment,vec3(.65,.027,.24),smoothstep(-.07,.49,diagonal));
+      vec3 pigment=mix(vec3(.001,.016,.32),vec3(.080,.001,.24),smoothstep(-.41,.03,diagonal));
+      pigment=mix(pigment,vec3(.50,.002,.135),smoothstep(.02,.42,diagonal));
       float dome=smoothstep(-.04,.92,vVisor.z);
       vec3 flecks=pulseLiquidFlecks(vVisor*.68,normal);
-      outgoingLight+=(pigment+flecks*.48)*(.20+.81*dome);
+      outgoingLight+=(pigment*.47+flecks*.32)*(.12+.84*dome);
       outgoingLight*=mix(.31,1.,uAstronautDepthLight);
       #include <opaque_fragment>
     `);
@@ -69,22 +134,26 @@ export function addPulseVisorInterior(model) {
   const bounds = visor.geometry.boundingBox;
   const half = bounds.getSize(new Vector3()).multiplyScalar(.5);
   const center = bounds.getCenter(new Vector3());
-  center.z = bounds.min.z + half.z * .52;
-  const radii = half.clone().multiply(new Vector3(.95,.95,.95));
-  const insert = new SphereGeometry(1, 48, 32).scale(radii.x,radii.y,radii.z).translate(center.x,center.y,center.z);
-
-  // The visor is rigidly weighted to the head. The inner sphere follows that same joint.
+  // Follow the inner glass contour so the pigment stays behind it even near the curved rim.
   const head = visor.geometry.getAttribute('skinIndex').getX(0);
-  const count = insert.getAttribute('position').count;
-  const indices = new Uint16Array(count * 4), weights = new Float32Array(count * 4);
-  for (let i = 0; i < count * 4; i += 4) {
-    indices[i] = head;
-    weights[i] = 1;
-  }
-  insert.setAttribute('skinIndex', new Uint16BufferAttribute(indices, 4));
-  insert.setAttribute('skinWeight', new Float32BufferAttribute(weights, 4));
-
   const backing = visor.geometry.clone().translate(0, 0, -half.z * 1.9);
+  const shell = solidVisorGeometry(visor.geometry, head);
+  const insert = visor.geometry.clone();
+  const insertPositions = insert.getAttribute('position');
+  const shellPositions = shell.getAttribute('position');
+  for (let i = 0; i < insertPositions.count; i++) {
+    const inner = i + insertPositions.count;
+    insertPositions.setXYZ(i,
+      center.x + (shellPositions.getX(inner) - center.x) * .88,
+      center.y + (shellPositions.getY(inner) - center.y) * .90,
+      shellPositions.getZ(inner) - (VISOR_RECESS - VISOR_WALL),
+    );
+  }
+  insert.computeVertexNormals();
+  insert.computeBoundingBox();
+  const radii = insert.boundingBox.getSize(new Vector3()).multiplyScalar(.5);
+  insert.boundingBox.getCenter(center);
+  visor.geometry = shell;
   const cavity = new MeshBasicMaterial({ name:'Pulse visor cavity', color:new Color(.002,.003,.012), side:DoubleSide });
   for (const [geometry, material] of [[insert, pulseVisorPigment(center,radii)], [backing,cavity]]) {
     const part = new SkinnedMesh(geometry, material);
