@@ -1,7 +1,7 @@
+import { bottleLetteringLook } from "./bottle-lettering.js";
+
 export const defaultBottleLook = {
-  signatureScale: .765,
-  letteringHeight: .90,
-  letteringWeight: .00055,
+  ...bottleLetteringLook,
   blushTint: [1.12, 1.76, .37],
   glassCornerTightening: .28,
   liquidShoulder: [.62, .91],

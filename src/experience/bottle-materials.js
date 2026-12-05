@@ -2,6 +2,7 @@ import { Box3, DoubleSide, FrontSide, Raycaster, RepeatWrapping, ShaderChunk, Te
 import { bottleFleckFunctions, pulseBottleSparkles } from "./pulse-pigment.js";
 import { getBottleLook } from "./bottle-look.js";
 import { smoothBottleShoulder } from "./bottle-profile.js";
+import { applyBottleLettering } from "./bottle-lettering.js";
 
 const neckSeat = object => /neck.?seat/i.test(object.name);
 let bottleGlassNormal;
@@ -98,38 +99,6 @@ function tightenGlassCorners(shell, amount) {
   shell.geometry = geometry;
 }
 
-function refineBottleLettering(label, { letteringHeight, letteringWeight }) {
-  // The front and side of each extruded glyph share points with separate normals.
-  // Move both by the same outward contour offset, including around counters.
-  const geometry = label.geometry.clone();
-  const positions = geometry.getAttribute('position'), normals = geometry.getAttribute('normal');
-  if (!normals) return;
-  const contour = new Map();
-  const key = i => `${Math.round(positions.getX(i) * 1e6)},${Math.round(positions.getZ(i) * 1e6)}`;
-  geometry.computeBoundingBox();
-  const min = geometry.boundingBox.min.z, max = geometry.boundingBox.max.z;
-  for (let i = 0; i < positions.count; i++) {
-    const x = normals.getX(i), z = normals.getZ(i);
-    if (Math.hypot(x, z) < .25) continue;
-    const point = key(i);
-    if (!contour.has(point)) contour.set(point, new Vector2());
-    const direction = contour.get(point);
-    direction.x += x;
-    direction.y += z;
-  }
-  for (const direction of contour.values()) direction.normalize().multiplyScalar(letteringWeight);
-  for (let i = 0; i < positions.count; i++) {
-    const delta = contour.get(key(i));
-    if (delta) positions.setXYZ(i, positions.getX(i) + delta.x, positions.getY(i), positions.getZ(i) + delta.y);
-  }
-  geometry.computeBoundingBox();
-  // These labels are laid out in local XZ before their GLB node rotates them upright.
-  label.scale.z *= letteringHeight * (max - min) / (geometry.boundingBox.max.z - geometry.boundingBox.min.z);
-  geometry.userData = { ...geometry.userData, bottleGeometryCopy: true };
-  geometry.computeBoundingSphere();
-  label.geometry = geometry;
-}
-
 // Seat the large bottle's lettering against the actual glass face.
 export function conformBottleLabels(root) {
   root.updateMatrixWorld(true);
@@ -162,8 +131,7 @@ export function prepareBottleMaterials(root, mode, look = getBottleLook()) {
     if (!object.isMesh) return;
     if (object.userData.role === "label") {
       labels.push(object);
-      if (/house[\s_-]*signature/i.test(object.name)) object.scale.multiplyScalar(look.signatureScale);
-      if (/(house[\s_-]*signature|product[\s_-]*lettering)/i.test(object.name)) refineBottleLettering(object, look);
+      applyBottleLettering(object, look);
     }
     if (object.userData.role === "glass") (neckSeat(object) ? seats : shells).push(object);
     if (object.userData.role === "liquid") liquids.push(object);
