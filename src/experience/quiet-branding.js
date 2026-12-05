@@ -1,6 +1,6 @@
 const overlaps=(a,b,pad=0)=>Math.abs(a.x-b.x)<a.hw+b.hw+pad&&Math.abs(a.y-b.y)<a.hh+b.hh+pad;
 export class QuietBranding {
- constructor({hw=.48,hh=.22,alternate=false,padding=.20,wait=2,fadeIn=3.5,cooldown=2,centerVertical=false,columns=[.13,.30,.5,.70,.87],bottomFraction=0}={}){this.hw=hw;this.hh=hh;this.alternate=alternate;this.lastSide=0;this.slot=null;this.alpha=0;this.clearTime=0;this.cooldown=cooldown;this.padding=padding;this.wait=wait;this.fadeIn=fadeIn;this.centerVertical=centerVertical;this.columns=columns;this.bottomFraction=bottomFraction;}
+ constructor({hw=.48,hh=.22,alternate=false,padding=.20,wait=2,fadeIn=3.5,cooldown=2,centerVertical=false,columns=[.13,.30,.5,.70,.87],bottomFraction=0,topFraction=0}={}){this.hw=hw;this.hh=hh;this.alternate=alternate;this.lastSide=0;this.slot=null;this.alpha=0;this.clearTime=0;this.cooldown=cooldown;this.padding=padding;this.wait=wait;this.fadeIn=fadeIn;this.centerVertical=centerVertical;this.columns=columns;this.bottomFraction=bottomFraction;this.topFraction=topFraction;}
  update(obstacles,wall,delta,paused=false,side=0,allowOtherSide=false){
   if(paused)return this;
   const dt=Math.min(delta,.1);this.cooldown=Math.max(0,this.cooldown-dt);
@@ -15,9 +15,11 @@ export class QuietBranding {
   else this.alpha=Math.max(0,this.alpha-dt/.85);
   if(this.alpha===0&&(!this.slot||!free(this.slot))&&this.cooldown===0){
    const candidates=[];
-   const bottom=(this.bottomFraction-.5)*wall.height;
-   for(const u of this.columns)for(const v of [.23,.5,.77]){
-    const slot={x:(u-.5)*wall.width,y:Math.max(bottom+hh,Math.min(wall.height/2-hh,(v-.5)*wall.height)),hw,hh};
+   const bottom=(this.bottomFraction-.5)*wall.height+hh;
+   const top=(.5-this.topFraction)*wall.height-hh;
+   for(const u of this.columns)for(const v of [.23,.5,.77-this.topFraction]){
+    if(this.topFraction>0&&top<bottom)continue;
+    const slot={x:(u-.5)*wall.width,y:Math.max(bottom,Math.min(top,(v-.5)*wall.height)),hw,hh};
     if(free(slot)){
      const clearance=Math.min(wall.width,...obstacles.map(o=>Math.hypot(o.x-slot.x,o.y-slot.y)-Math.hypot(o.hw,o.hh)));
      candidates.push({...slot,score:clearance});

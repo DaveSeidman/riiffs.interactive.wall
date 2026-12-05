@@ -14,6 +14,7 @@ import {wideWallBottle} from './wall-render.js';
 import {advanceHeroBottleTilt,heroBottleWobble} from './hero-bottle-motion.js';
 import {productsVisible} from './interactions.js';
 import {MAX_LIVE_BOTTLES} from './visitor-bottle-motion.js';
+import {WALL_TOP_SAFE_FRACTION} from './wall-output.js';
 
 function fadeHero(model,opacity){
  model.traverse(o=>{if(o.isMesh)for(const mat of [o.material].flat()){
@@ -111,7 +112,7 @@ function VisitorBottle({ engine, mode, index, reflectionMap, astronautBounds }) 
 
 function Hero({engine,mode,reflectionMap,extra=0,plate,astronautBounds}){
  const {scene}=useThree(),root=useRef(),pose=useRef(),title=useRef();
- const floor=useMemo(()=>new ProductFloor(),[]);
+ const floor=useMemo(()=>new ProductFloor(WALL_TOP_SAFE_FRACTION),[]);
  const model=useDisplayBottle(mode, extra ? .62 : .88, reflectionMap);
  const label=useMemo(()=>{
   if(extra||plate)return null;

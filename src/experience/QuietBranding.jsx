@@ -4,11 +4,15 @@ import * as THREE from 'three';
 import {QuietBranding} from './quiet-branding.js';
 import {projectJoint} from './body.js';
 import {depthScale} from './scene-space.js';
+import {WALL_TOP_SAFE_FRACTION} from './wall-output.js';
 
 function Branding({engine,mode}){
  const {scene}=useThree(),root=useRef(),logo=useRef(),lunar=useRef();
  const image=useLoader(THREE.TextureLoader,`${import.meta.env.BASE_URL}branding/riiffs-logo.png`);
- const state=useMemo(()=>new QuietBranding({hh:.34,padding:.08,wait:.5,fadeIn:1.5,cooldown:0,centerVertical:true}),[]);
+ const state=useMemo(()=>new QuietBranding({
+  hh:.34,padding:.08,wait:.5,fadeIn:1.5,cooldown:0,centerVertical:true,
+  topFraction:WALL_TOP_SAFE_FRACTION,
+ }),[]);
  const temp=useMemo(()=>({p:new THREE.Vector3(),s:new THREE.Vector3(),obstacles:[],age:1}),[]);
  const wordmark=useLoader(THREE.TextureLoader,`${import.meta.env.BASE_URL}branding/lunar-${mode}${mode==='blush'?'-white':''}.svg`);
  wordmark.colorSpace=THREE.SRGBColorSpace;

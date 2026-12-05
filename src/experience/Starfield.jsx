@@ -695,7 +695,7 @@ export function Post({
     }
     const dof=new FeatherDepthOfField(scene,camera,{aperture:10,maxBlur:16});
     const astronautDof=new FeatherDepthOfField(scene,camera,{layer:2,isolateEnvironment:false,focus:6,
-      aperture:34,maxBlur:10,occlude:true,foregroundBlur:.31,focusRange:.20,depthRange:[camera.near,camera.far]});
+      aperture:34,maxBlur:6,occlude:true,foregroundBlur:.31,focusRange:.20,depthRange:[camera.near,camera.far]});
     const glow = new StableBloomPass(.65,1.15);
     const output = new OutputPass();
     // Full-screen image passes must ignore geometry depth left in ping-pong targets.
@@ -796,7 +796,7 @@ export function Post({
         const lengthSquared=dx*dx+dy*dy;
         if(lengthSquared>.006){
           focusUniforms.focusLine.value.set(headX,headY,dx/lengthSquared,dy/lengthSquared);
-          focusUniforms.footBlur.value=close*6;
+          focusUniforms.footBlur.value=close*3.5;
         }
       }
     }
