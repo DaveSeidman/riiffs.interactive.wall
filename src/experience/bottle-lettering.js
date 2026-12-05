@@ -14,9 +14,10 @@ export function applyBottleLettering(label, look = bottleLetteringLook) {
 function refineBottleLettering(label, { letteringHeight, letteringWeight }) {
   // The front and side of each extruded glyph share points with separate normals.
   // Move both by the same outward contour offset, including around counters.
-  const geometry = label.geometry.clone();
-  const positions = geometry.getAttribute('position'), normals = geometry.getAttribute('normal');
+  const normals = label.geometry.getAttribute('normal');
   if (!normals) return;
+  const geometry = label.geometry.clone();
+  const positions = geometry.getAttribute('position');
   const contour = new Map();
   const key = i => `${Math.round(positions.getX(i) * 1e6)},${Math.round(positions.getZ(i) * 1e6)}`;
   geometry.computeBoundingBox();
@@ -42,4 +43,3 @@ function refineBottleLettering(label, { letteringHeight, letteringWeight }) {
   geometry.computeBoundingSphere();
   label.geometry = geometry;
 }
-
