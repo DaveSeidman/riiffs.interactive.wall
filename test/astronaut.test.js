@@ -1,13 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { AstronautMotion, ASTRONAUT_HEIGHT } from '../src/experience/astronaut-motion.js';
+import { AstronautMotion, ASTRONAUT_HEIGHT, ASTRONAUT_CLEARANCE_RATIO, ASTRONAUT_PLANET_YIELD_HEIGHT } from '../src/experience/astronaut-motion.js';
+import { EclipseMotion, ECLIPSE_RADIUS_FRACTION } from '../src/experience/eclipse-motion.js';
 import { DEFAULT_WALL, makePerson } from '../src/experience/body.js';
 import { kinectOutputFraming } from '../src/kinect/render-poses.js';
 const wall={...DEFAULT_WALL};
 const person=(id,x)=>makePerson(id,x,.7,0,wall);
 function advance(m,people,seconds,dt=1/60) { for(let i=0;i<Math.round(seconds/dt);i++)m.update(people,wall,dt); }
 
-test('corner pursuit takes at least fifteen seconds and approaches six-foot stature through depth',()=>{
+test('corner pursuit takes at least fifteen seconds and respects the reduced approach distance',()=>{
  const m=new AstronautMotion(), people=[person(1,-3.6)];
  advance(m,people,10);
  assert.ok(m.x>-2.5,'must not rush across the wall');
@@ -15,7 +16,7 @@ test('corner pursuit takes at least fifteen seconds and approaches six-foot stat
  assert.ok(m.x>-3.5,'not at the corner before fifteen seconds');
  advance(m,people,19);
  assert.ok(Math.abs(m.height-ASTRONAUT_HEIGHT)<.001);
- assert.ok(m.z>5 && m.z<6);
+ assert.ok(m.z>4 && m.z<5);
  assert.ok(m.x<-3.3);
 });
 test('target lock survives reordering and brief occlusion, then releases and retreats',()=>{
@@ -37,7 +38,7 @@ test('pursuit is consistent at 30 and 60 fps',()=>{
  assert.ok(Math.abs(a.x-b.x)<.01);assert.ok(Math.abs(a.height-b.height)<.005);
 });
 
-test('exported skin animates without invalid vertices and settles at six feet on screen',async()=>{
+test('exported skin animates without invalid vertices and settles at the intended screen height',async()=>{
  const {readFileSync}=await import('node:fs');
  const THREE=await import('three');
  const {GLTFLoader}=await import('three/addons/loaders/GLTFLoader.js');
@@ -76,7 +77,7 @@ test('exported skin animates without invalid vertices and settles at six feet on
 
 test('visitor lingers, retreats with thrust, rests, then can visit again',()=>{
  const m=new AstronautMotion(),people=[person(1,-1)];
- advance(m,people,34);assert.equal(m.phase,'linger');assert.ok(m.height>1.8);
+ advance(m,people,34);assert.equal(m.phase,'linger');assert.ok(m.height>ASTRONAUT_HEIGHT-.025);
  advance(m,people,6);assert.equal(m.phase,'retreat');assert.ok(m.thrust.z<0);
  assert.equal(m.targetId,null);assert.equal(m.target,null);
  advance(m,people,15);assert.equal(m.phase,'rest');assert.ok(m.height<.6);
@@ -110,9 +111,34 @@ test('a visible Kinect visitor in the output framing brings the astronaut forwar
   }
  }
  assert.equal(m.targetId,1);
- assert.ok(m.height>1.55);
+ assert.ok(m.height>ASTRONAUT_HEIGHT*.87);
  assert.ok(peak>.85 && swungLeft && swungRight);
  assert.ok(m.wave<.01,'the wave should finish while the astronaut is still visiting');
+});
+
+test('the astronaut and the displayed planets keep clearance when visitors change sides',()=>{
+ const astronaut=new AstronautMotion(), eclipse=new EclipseMotion();
+ const radius=wall.height*ECLIPSE_RADIUS_FRACTION*1.16, dt=1/60;
+ let planets=[], approachFrames=0, eclipseBehind=false;
+ for(let frame=0;frame<60*110;frame++){
+  const phase=frame*dt;
+  const visitor=person(1,2.6*Math.sin(phase*.13));
+  visitor.joints[15].p3.x=Math.sin(phase*.21)*3;
+  visitor.joints[16].p3.x=Math.sin(phase*.21+.4)*3;
+  astronaut.update([visitor],wall,dt,false,null,planets);
+  const active=astronaut.height>ASTRONAUT_PLANET_YIELD_HEIGHT+.02;
+  const half=astronaut.height*ASTRONAUT_CLEARANCE_RATIO;
+  const bounds=active ? {left:astronaut.x-half,right:astronaut.x+half,bottom:astronaut.y-.7,top:astronaut.y+.7} : null;
+  eclipse.update([visitor],wall,dt,false,null,bounds);
+  const midpoint=(eclipse.sun.x+eclipse.moon.x)*.5;
+  planets=[eclipse.sun,eclipse.moon].map(p=>({x:p.x+(midpoint-p.x)*eclipse.lock,radius}));
+  if(active)for(const planet of planets)
+   assert.ok(Math.abs(planet.x-astronaut.x)>=radius+half-.02,`collision at ${phase}s`);
+  if(astronaut.height>1.2)approachFrames++;
+  if(!active&&eclipse.lock===1)eclipseBehind=true;
+ }
+ assert.ok(approachFrames>60,'the astronaut should still come forward');
+ assert.ok(eclipseBehind,'the planets can still lock in eclipse when the astronaut yields');
 });
 
 test('the astronaut points toward a nearby group on a greeting visit',()=>{

@@ -869,6 +869,7 @@ export default function Starfield({
   const [overlap,setOverlap]=useState(false);
   const pulseRoot=useRef(),blushRoot=useRef();
   const astronautBounds=useRef(null);
+  const planets=useRef([]);
   // A fixed backing resolution is independent of CSS preview size and device pixel ratio.
   return (
     <Canvas
@@ -905,8 +906,8 @@ export default function Starfield({
         </> : <InteractivePulseSky engine={engine} settings={settings} />}
         {!wallRender && <InteractionScene engine={engine} />}
         {(!wallRender || wallRender.pulseProduct) && <ModeProducts engine={engine} mode="pulse" showcase={wallRender?.productArea ?? (wallRender ? 1 : 0)} plate={wallRender?.pulseSweep ? wallRender : undefined} astronautBounds={astronautBounds}/>}
-        {(!wallRender || wallRender.pulseSweep) && <Eclipse engine={engine} plate={wallRender} astronautBounds={astronautBounds}/>}
-        {!wallRender && <Astronaut engine={engine} screenBounds={astronautBounds}/>}
+        {(!wallRender || wallRender.pulseSweep) && <Eclipse engine={engine} plate={wallRender} astronautBounds={astronautBounds} planets={planets}/>}
+        {!wallRender && <Astronaut engine={engine} screenBounds={astronautBounds} planets={planets}/>}
         {!wallRender && <QuietBrandingOverlay engine={engine} mode="pulse"/>}
       </group>}
       <Skeletons engine={engine} visible={settings.skeletons} />

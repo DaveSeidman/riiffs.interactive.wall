@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { verticalFov, depthScale, screenToWorld, worldToScreen, ASTRONAUT_BACK_Z } from './scene-space.js';
-import { AstronautMotion } from './astronaut-motion.js';
+import { ASTRONAUT_CLEARANCE_RATIO, ASTRONAUT_HEIGHT, ASTRONAUT_PLANET_YIELD_HEIGHT, AstronautMotion } from './astronaut-motion.js';
 import { AstronautSwimmer } from './astronaut-rig.js';
 import { AstronautAttitude } from './astronaut-attitude.js';
 import { addPulseVisorInterior, prepareAstronautMaterial } from './astronaut-materials.js';
@@ -13,7 +13,7 @@ import { lavaPlanetGeometry, lavaPlanetSiteTexture } from './lava-planet-geometr
 import { EclipseMotion, ECLIPSE_RADIUS_FRACTION } from './eclipse-motion.js';
 import { widePulseMoons } from './wall-render.js';
 
-function AstronautModel({ engine, screenBounds }) {
+function AstronautModel({ engine, screenBounds, planets }) {
   const gltf=useLoader(GLTFLoader,`${import.meta.env.BASE_URL}models/astronaut/astronaut-skinned.glb`);
   const root=useRef();
   const motion=useMemo(()=>new AstronautMotion(),[]);
@@ -51,12 +51,13 @@ function AstronautModel({ engine, screenBounds }) {
   const swimmer=useMemo(()=>new AstronautSwimmer(model),[model]);
   useFrame((_,dt)=>{
     const framing = engine.source === 'kinect' ? engine.kinectOutputFraming : null;
-    const m=motion.update(engine.people,engine.wall,dt,engine.paused,framing);
-    const near=THREE.MathUtils.clamp((m.height-.55)/(1.8288-.55),0,1);
+    const m=motion.update(engine.people,engine.wall,dt,engine.paused,framing,planets.current);
+    const near=THREE.MathUtils.clamp((m.height-.55)/(ASTRONAUT_HEIGHT-.55),0,1);
     const illumination=.22+.78*near*near*(3-2*near);
     root.current.visible=true;
     suitLights.forEach(light=>{light.value=illumination;});
-    const t=m.time, depth=Math.min((m.depthScale ?? 2)*swimmer.depthCorrection,depthScale(ASTRONAUT_BACK_Z));
+    const t=m.time, depth=THREE.MathUtils.clamp((m.depthScale ?? 2)*Math.max(.90,swimmer.depthCorrection),
+      1.1/ASTRONAUT_HEIGHT,depthScale(ASTRONAUT_BACK_Z));
     const z=10-8*depth;
     root.current.position.set(
       (m.x+Math.sin(t*.55)*.035)*depth,
@@ -70,11 +71,18 @@ function AstronautModel({ engine, screenBounds }) {
     const extents=swimmer.screenExtents;
     if (extents) {
       const leadX=m.vx*1.35, leadY=m.vy*1.35, padding=.10+near*.10;
+      const suit=m.height*ASTRONAUT_CLEARANCE_RATIO;
       screenBounds.current={
         left:center.x+extents.left+Math.min(0,leadX)-padding,
         right:center.x+extents.right+Math.max(0,leadX)+padding,
         bottom:center.y+extents.bottom+Math.min(0,leadY)-padding,
         top:center.y+extents.top+Math.max(0,leadY)+padding,
+        // While the suit is well behind the planet layer, allow a clean occlusion and keep eclipses possible.
+        planetClearance:m.height>ASTRONAUT_PLANET_YIELD_HEIGHT ? {
+          left:center.x+Math.min(-suit,extents.left-.04),
+          right:center.x+Math.max(suit,extents.right+.04),
+          bottom:center.y+extents.bottom-.08,top:center.y+extents.top+.08,
+        } : null,
       };
     }
     root.current.userData.focusTarget=swimmer.bones.get("head")?.bone;
@@ -86,8 +94,8 @@ function AstronautModel({ engine, screenBounds }) {
   useEffect(()=>()=>{screenBounds.current=null;},[screenBounds]);
   return <><group ref={root} name="SwimmingAstronaut"><primitive object={model}/></group><AstronautVapor root={root} motion={motion} engine={engine}/></>;
 }
-export function Astronaut({engine,screenBounds}) {
-  return <Suspense fallback={null}><AstronautModel engine={engine} screenBounds={screenBounds}/></Suspense>;
+export function Astronaut({engine,screenBounds,planets}) {
+  return <Suspense fallback={null}><AstronautModel engine={engine} screenBounds={screenBounds} planets={planets}/></Suspense>;
 }
 
 // The bodies are true opaque spheres. Only the surrounding corona uses a billboard.
@@ -258,7 +266,7 @@ void main(){
  if(alpha<.001)discard;
  gl_FragColor=vec4(color/max(alpha,.001),alpha);
 }`;
-function EclipseBodies({ engine, plate, astronautBounds }) {
+function EclipseBodies({ engine, plate, astronautBounds, planets }) {
   const corona=useRef(),sun=useRef(),moon=useRef();
   const moonHeight=useLoader(THREE.TextureLoader,`${import.meta.env.BASE_URL}textures/moon-height.jpg`);
   const motion=useMemo(()=>new EclipseMotion(),[]);
@@ -287,12 +295,13 @@ function EclipseBodies({ engine, plate, astronautBounds }) {
       moon.current.rotation.set(.12 * Math.sin(orbit), plate.wallPanels ? .25 * Math.sin(orbit) : orbit, .15 * Math.cos(orbit * 2));
     } else {
       const framing = engine.source === 'kinect' ? engine.kinectOutputFraming : null;
-      const m = motion.update(engine.people, engine.wall, dt, engine.paused, framing, astronautBounds?.current);
+      const m = motion.update(engine.people, engine.wall, dt, engine.paused, framing, astronautBounds?.current?.planetClearance);
       lock = m.lock;
       const centerX = (m.sun.x + m.moon.x) * .5;
       sunCenter = { x: THREE.MathUtils.lerp(m.sun.x, centerX, lock), y: m.sun.y };
       moonCenter = { x: THREE.MathUtils.lerp(m.moon.x, centerX, lock), y: m.moon.y };
       radius = height * ECLIPSE_RADIUS_FRACTION;
+      planets.current = [{ x:sunCenter.x, radius:radius*1.16 }, { x:moonCenter.x, radius:radius*1.16 }];
       time = m.time;
       // Angular velocity gently ramps up from rest.
       const spin = time - 2 * (1 - Math.exp(-time / 2));
@@ -315,7 +324,8 @@ function EclipseBodies({ engine, plate, astronautBounds }) {
     sun.current.scale.setScalar(radius*depthScale(0));
     moon.current.scale.setScalar(outerRadius*(.855/.83)*depthScale(.6));
     moon.current.material.uniforms.uSunOffset.value = Math.tanh((sunCenter.x - moonCenter.x) / (radius * 2));
-  });
+  }, -.15);
+  useEffect(()=>()=>{planets.current=[];},[planets]);
   return <group name="PoseControlledEclipse">
     <mesh ref={sun} name="CrustedGasPlanet" geometry={planetGeometry}>
       <shaderMaterial vertexShader={planetVertex} fragmentShader={planetFragment}
@@ -333,8 +343,8 @@ function EclipseBodies({ engine, plate, astronautBounds }) {
     </mesh>
   </group>;
 }
-export function Eclipse({ engine, plate, astronautBounds }) {
-  return <Suspense fallback={null}><EclipseBodies engine={engine} plate={plate} astronautBounds={astronautBounds}/></Suspense>;
+export function Eclipse({ engine, plate, astronautBounds, planets }) {
+  return <Suspense fallback={null}><EclipseBodies engine={engine} plate={plate} astronautBounds={astronautBounds} planets={planets}/></Suspense>;
 }
 export function BlushObjects({ engine }) {
   const { camera } = useThree();

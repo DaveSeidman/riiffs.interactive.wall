@@ -3,7 +3,10 @@ import { effectProjection } from './effect-projection.js';
 import { smoothMotion } from './smooth-motion.js';
 import { depthScale } from './scene-space.js';
 
-export const ASTRONAUT_HEIGHT = 1.8288; // Six feet on the calibrated projection wall.
+export const ASTRONAUT_HEIGHT = 1.58;
+export const ASTRONAUT_PLANET_YIELD_HEIGHT = .67;
+export const ASTRONAUT_CLEARANCE_RATIO = .67;
+export const ASTRONAUT_PLANET_GAP = .14;
 export const ASTRONAUT_NEAR_DISTANCE = 2;
 export const SWIM_CROSSING_SECONDS = 15;
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
@@ -36,7 +39,7 @@ export class AstronautMotion {
     this.gesture=null; this.gestureSide='R'; this.gestureTarget=null;
     this.wave=0; this.waveSwing=0; this.point=0;
   }
-  update(people, wall, delta, paused = false, framing = null) {
+  update(people, wall, delta, paused = false, framing = null, planets = []) {
     if (paused) return this;
     const dt = clamp(delta, 0, .05);
     this.time += dt;
@@ -96,22 +99,39 @@ export class AstronautMotion {
     this.waveSwing = this.gesture === 'wave' && gestureAge < duration ? Math.sin(gestureAge * 7.2) : 0;
     const progress = this.attention / 30;
     const approach = smooth(progress + .58 * progress * (1 - progress));
-    const desiredHeight = this.phase==='retreat'
+    let desiredHeight = this.phase==='retreat'
       ? this.retreatHeight+(.55-this.retreatHeight)*smooth(Math.min(1,this.phaseTime/12))
       : this.target ? .55 + (ASTRONAUT_HEIGHT-.55)*approach : .55;
-    if(this.phase==='approach' && this.target && this.attention>=30 && this.height>ASTRONAUT_HEIGHT-.003) {
+    for (const planet of planets) {
+      const freeWidth = Math.abs(this.x - planet.x) - planet.radius - ASTRONAUT_PLANET_GAP;
+      desiredHeight = Math.min(desiredHeight, Math.max(ASTRONAUT_PLANET_YIELD_HEIGHT - .02, freeWidth / ASTRONAUT_CLEARANCE_RATIO));
+    }
+    if(this.phase==='approach' && this.target && this.attention>=30 && this.height>desiredHeight-.003) {
       this.phase='linger';this.phaseTime=0;
     }
     smoothMotion(this,'height',desiredHeight,dt,1.4);
     const margin = this.height * .28;
-    const tx = clamp(this.phase==='retreat' || this.phase==='rest' ? this.retreatX : (this.target?.x ?? Math.sin(this.time*.055)*wall.width*.28), -wall.width/2+margin, wall.width/2-margin);
+    let laneLeft = -wall.width/2+margin, laneRight = wall.width/2-margin;
+    if (this.height > ASTRONAUT_PLANET_YIELD_HEIGHT) {
+      for (const planet of planets) {
+        const clearance = planet.radius + ASTRONAUT_PLANET_GAP + this.height * ASTRONAUT_CLEARANCE_RATIO;
+        if (this.x < planet.x) laneRight = Math.min(laneRight, planet.x - clearance);
+        else laneLeft = Math.max(laneLeft, planet.x + clearance);
+      }
+    }
+    const aimX = this.phase==='retreat' || this.phase==='rest' ? this.retreatX : (this.target?.x ?? Math.sin(this.time*.055)*wall.width*.28);
+    const tx = laneLeft <= laneRight ? clamp(aimX, laneLeft, laneRight) : this.x;
     const ty = clamp(this.target?.y ?? Math.sin(this.time*.09)*wall.height*.14, -wall.height*.12, wall.height*.12);
     const dx = tx-this.x, dy=ty-this.y, distance=Math.hypot(dx,dy);
     // A centre-to-edge crossing takes at least 15 seconds, with gentle arrival.
     const speed = Math.min(wall.width*.45/SWIM_CROSSING_SECONDS, distance*.8);
     smoothMotion(this,'vx',distance>1e-5?dx/distance*speed:0,dt,1.8);
     smoothMotion(this,'vy',distance>1e-5?dy/distance*speed:0,dt,1.8);
-    this.x+=this.vx*dt; this.y+=this.vy*dt;
+    const nextX = this.x + this.vx * dt;
+    // Stop at the edge of the open lane if the current momentum carries him toward a planet.
+    const safeX = clamp(nextX, Math.min(laneLeft, this.x), Math.max(laneRight, this.x));
+    if (nextX !== safeX) this.vx = 0;
+    this.x=safeX; this.y+=this.vy*dt;
     smoothMotion(this,'heading',clamp(dx*.45,-.7,.7),dt,1.1);
     smoothMotion(this,'reach',target?1:0,dt,1.6);
     if(target) {
