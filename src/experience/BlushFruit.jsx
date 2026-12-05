@@ -6,29 +6,32 @@ import { WALL_OUTPUT_HEIGHT, WALL_OUTPUT_WIDTH } from './wall-output.js';
 import { BubbleMotion } from './bubble-motion.js';
 
 // Fruit rides the guest-driven streams, then settles when the room clears.
-export function Raspberry() {
+const RASPBERRY_COLORS=['#79204c','#922455','#6b1745','#852458','#a02e5e','#742052','#8e1c49','#81284e','#a83961'];
+const BLACKBERRY_COLORS=['#1d0e26','#271432','#170f21','#311631','#20112d','#291531','#190d22'];
+
+export function Raspberry({ blackberry = false }) {
   const drupelets=useMemo(()=>{
     const points=[];
     for(let row=0;row<7;row++) {
-      const y=-.39+row*.12;
+      const y=blackberry ? -.46+row*.145 : -.39+row*.12;
       // A small rounded tip widens towards the shoulder, then closes at the crown.
-      const profile=[.105,.19,.265,.315,.34,.30,.22][row];
+      const profile=(blackberry ? [.10,.18,.252,.295,.31,.286,.207] : [.105,.19,.265,.315,.34,.30,.22])[row];
       const count=[4,7,9,10,11,10,8][row];
       for(let i=0;i<count;i++) {
         const a=2*Math.PI*(i/count+(row%2)*.047);
         const variation=Math.sin(i*7.1+row*11.3);
         const radius=profile*(1+.025*variation);
         points.push({p:[radius*Math.cos(a),y+.005*Math.cos(i*4.7+row),radius*Math.sin(a)],
-          size:.112+.006*Math.sin(i*3.3+row*5.1), tilt:.05*Math.sin(i*2.7+row)});
+          size:.112+(blackberry?.012:.006)*Math.sin(i*3.3+row*5.1), tilt:.05*Math.sin(i*2.7+row)});
       }
     }
     return points;
-  },[]);
-  const colors=['#79204c','#922455','#6b1745','#852458','#a02e5e','#742052','#8e1c49','#81284e','#a83961'];
+  },[blackberry]);
+  const colors=blackberry ? BLACKBERRY_COLORS : RASPBERRY_COLORS;
   return <group>
-    <mesh scale={[.30,.43,.30]}><sphereGeometry args={[1,20,16]}/><meshStandardMaterial color="#4a103d" emissive="#300929" emissiveIntensity={.22} roughness={.48}/></mesh>
+    <mesh scale={blackberry ? [.28,.49,.28] : [.30,.43,.30]}><sphereGeometry args={[1,20,16]}/><meshStandardMaterial color={blackberry?'#110b18':'#4a103d'} emissive="#300929" emissiveIntensity={blackberry?.08:.22} roughness={.48}/></mesh>
     {drupelets.map(({p,size,tilt},i)=><mesh key={i} position={p} rotation={[tilt,0,-tilt*.7]} scale={[size*1.05,size*(.92+.12*Math.sin(i*1.7)),size]}>
-      <sphereGeometry args={[1,12,10]}/><meshPhysicalMaterial color={colors[(i*7+Math.floor(i/5))%colors.length]} roughness={.38} clearcoat={.25} emissive="#480b3b" emissiveIntensity={.3}/>
+      <sphereGeometry args={[1,12,10]}/><meshPhysicalMaterial color={colors[(i*(blackberry?5:7)+Math.floor(i/5))%colors.length]} roughness={blackberry?.26:.38} clearcoat={blackberry?.42:.25} emissive={blackberry?'#180b29':'#480b3b'} emissiveIntensity={blackberry?.16:.3}/>
     </mesh>)}
   </group>;
 }
@@ -36,6 +39,7 @@ export function Raspberry() {
 const SHOW_BLUSH_BUBBLES = false;
 const MAX_BUBBLES=300;
 const BERRY_SCALES=[1.9,2,2.1,1.95,2.05];
+const BLACKBERRY_SLOTS = new Set([0, 3]);
 
 // A scene-color sample bends the background through each irregular water bubble.
 const bubbleVertex=`
@@ -129,7 +133,12 @@ export default function BlushFruit({engine}) {
   });
   return <group name="BlushFruit">
     <ambientLight intensity={.8}/><directionalLight position={[-4,5,8]} intensity={2.1} color="#fff1f5"/>
-    {BERRY_SCALES.map((scale,i)=><group key={i} ref={o=>{fruit.current[i]=o;}}><group scale={scale}><Raspberry/></group></group>)}
+    {BERRY_SCALES.map((scale,i)=>{
+      const blackberry = BLACKBERRY_SLOTS.has(i);
+      return <group key={i} ref={o=>{fruit.current[i]=o;}}>
+        <group scale={scale} name={blackberry ? 'BlushBlackberry' : 'BlushRaspberry'}><Raspberry blackberry={blackberry}/></group>
+      </group>;
+    })}
     {SHOW_BLUSH_BUBBLES && <instancedMesh name="BlushBubbles" ref={bubbles} args={[null,null,MAX_BUBBLES]} frustumCulled={false} renderOrder={10}>
       <planeGeometry args={[2,2]}/><primitive object={material} attach="material"/>
     </instancedMesh>}

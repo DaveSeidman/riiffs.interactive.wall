@@ -1,5 +1,7 @@
 import { Box3, DoubleSide, FrontSide, Raycaster, RepeatWrapping, ShaderChunk, TextureLoader, Vector2, Vector3 } from "three";
 import { bottleFleckFunctions, pulseBottleSparkles } from "./pulse-pigment.js";
+import { getBottleLook } from "./bottle-look.js";
+import { smoothBottleShoulder } from "./bottle-profile.js";
 
 const neckSeat = object => /neck.?seat/i.test(object.name);
 let bottleGlassNormal;
@@ -63,6 +65,71 @@ function softenMatingFace(shell, top) {
   }
 }
 
+function tightenGlassCorners(shell, amount) {
+  const geometry = shell.geometry.clone();
+  geometry.computeBoundingBox();
+  const center = geometry.boundingBox.getCenter(new Vector3());
+  const half = geometry.boundingBox.getSize(new Vector3()).multiplyScalar(.5);
+  const position = geometry.getAttribute('position');
+  const normal = geometry.getAttribute('normal');
+  const normalized = new Vector3(), point = new Vector3(), direction = new Vector3();
+  const axes = ['x', 'y', 'z'];
+  for (let i = 0; i < position.count; i++) {
+    normalized.fromBufferAttribute(position, i).sub(center).divide(half);
+    point.copy(normalized);
+    if (normal) direction.fromBufferAttribute(normal, i);
+    for (const axis of axes) {
+      const coordinate = normalized[axis];
+      const magnitude = Math.abs(coordinate);
+      point[axis] += amount * coordinate * (1 - magnitude);
+      // Transform the original smooth normals by the inverse derivative of the remap.
+      if (normal) direction[axis] /= 1 + amount * (1 - 2 * magnitude);
+    }
+    point.multiply(half).add(center);
+    position.setXYZ(i, point.x, point.y, point.z);
+    if (normal) {
+      direction.normalize();
+      normal.setXYZ(i, direction.x, direction.y, direction.z);
+    }
+  }
+  geometry.userData = { ...geometry.userData, bottleGeometryCopy: true };
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+  shell.geometry = geometry;
+}
+
+function refineBottleLettering(label, { letteringHeight, letteringWeight }) {
+  // The front and side of each extruded glyph share points with separate normals.
+  // Move both by the same outward contour offset, including around counters.
+  const geometry = label.geometry.clone();
+  const positions = geometry.getAttribute('position'), normals = geometry.getAttribute('normal');
+  if (!normals) return;
+  const contour = new Map();
+  const key = i => `${Math.round(positions.getX(i) * 1e6)},${Math.round(positions.getZ(i) * 1e6)}`;
+  geometry.computeBoundingBox();
+  const min = geometry.boundingBox.min.z, max = geometry.boundingBox.max.z;
+  for (let i = 0; i < positions.count; i++) {
+    const x = normals.getX(i), z = normals.getZ(i);
+    if (Math.hypot(x, z) < .25) continue;
+    const point = key(i);
+    if (!contour.has(point)) contour.set(point, new Vector2());
+    const direction = contour.get(point);
+    direction.x += x;
+    direction.y += z;
+  }
+  for (const direction of contour.values()) direction.normalize().multiplyScalar(letteringWeight);
+  for (let i = 0; i < positions.count; i++) {
+    const delta = contour.get(key(i));
+    if (delta) positions.setXYZ(i, positions.getX(i) + delta.x, positions.getY(i), positions.getZ(i) + delta.y);
+  }
+  geometry.computeBoundingBox();
+  // These labels are laid out in local XZ before their GLB node rotates them upright.
+  label.scale.z *= letteringHeight * (max - min) / (geometry.boundingBox.max.z - geometry.boundingBox.min.z);
+  geometry.userData = { ...geometry.userData, bottleGeometryCopy: true };
+  geometry.computeBoundingSphere();
+  label.geometry = geometry;
+}
+
 // Seat the large bottle's lettering against the actual glass face.
 export function conformBottleLabels(root) {
   root.updateMatrixWorld(true);
@@ -89,14 +156,26 @@ export function conformBottleLabels(root) {
 }
 
 /** Keep pigmented interiors in the opaque pass, ahead of their refractive glass shells. */
-export function prepareBottleMaterials(root, mode) {
-  const shells = [], labels = [], seats = [];
+export function prepareBottleMaterials(root, mode, look = getBottleLook()) {
+  const shells = [], labels = [], seats = [], liquids = [];
   root.traverse(object => {
     if (!object.isMesh) return;
-    if (object.userData.role === "label") labels.push(object);
+    if (object.userData.role === "label") {
+      labels.push(object);
+      if (/house[\s_-]*signature/i.test(object.name)) object.scale.multiplyScalar(look.signatureScale);
+      if (/(house[\s_-]*signature|product[\s_-]*lettering)/i.test(object.name)) refineBottleLettering(object, look);
+    }
     if (object.userData.role === "glass") (neckSeat(object) ? seats : shells).push(object);
+    if (object.userData.role === "liquid") liquids.push(object);
   });
+  if ((mode === 'pulse' || mode === 'blush') && liquids.length === 2) {
+    const [lower] = liquids.map(mesh => ({ mesh, y: new Box3().setFromObject(mesh).min.y }))
+      .sort((a, b) => a.y - b.y);
+    smoothBottleShoulder(lower.mesh, look.liquidShoulder);
+  }
   if (shells.length === 2) {
+    if (mode === 'pulse' || mode === 'blush')
+      for (const shell of shells) tightenGlassCorners(shell, look.glassCornerTightening);
     const [base, cap] = shells.map(object => ({ object, box: new Box3().setFromObject(object) }))
       .sort((a, b) => a.box.min.y - b.box.min.y);
     const lower = base.box, upper = cap.box;
@@ -163,7 +242,7 @@ export function prepareBottleMaterials(root, mode) {
     if (mode === 'pulse') for (const material of [object.material].flat())
       if (material?.isMeshStandardMaterial) pulseLiquid.add(material);
   });
-  for (const material of pulseLiquid) shadeBottleLiquid(material, false);
+  for (const material of pulseLiquid) shadeBottleLiquid(material);
   // Broaden subpixel reflections without changing the glass transmission or
   // printed artwork. Tiny metallic flecks should shimmer, not act as strobes.
   const polished = new Set();
@@ -215,7 +294,8 @@ export function prepareBottleMaterials(root, mode) {
 
 // Keep the color pass visible to Three's transmission capture, with fine
 // object-space pigment and flecks that move with the liquid.
-function shadeBottleLiquid(material, blush) {
+function shadeBottleLiquid(material, blushTint = null) {
+  const blush = blushTint !== null;
   if (blush) {
     material.roughness = .07;
     material.clearcoat = .045;
@@ -225,6 +305,8 @@ function shadeBottleLiquid(material, blush) {
     material.roughness = Math.max(0, material.roughness - .025);
     material.envMapIntensity = .84;
   }
+  const shimmer = { value: 1 };
+  if (blush) material.userData.blushShimmer = shimmer;
   material.onBeforeCompile = (shader) => {
     shader.vertexShader = 'varying vec3 vBottleLiquidPosition;\n' + shader.vertexShader;
     shader.vertexShader = shader.vertexShader.replace(
@@ -234,34 +316,45 @@ function shadeBottleLiquid(material, blush) {
     shader.fragmentShader = `
       varying vec3 vBottleLiquidPosition;
       ${bottleFleckFunctions}
-      ${blush ? '' : pulseBottleSparkles}
+      ${blush ? 'uniform vec3 uBlushTint; uniform float uBlushShimmer;' : pulseBottleSparkles}
     ` + shader.fragmentShader;
+    if (blush) {
+      shader.uniforms.uBlushTint = { value: new Vector3(...blushTint) };
+      shader.uniforms.uBlushShimmer = shimmer;
+      shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `
+        #include <map_fragment>
+        diffuseColor.rgb *= uBlushTint;
+        diffuseColor.rgb += vec3(.021,.011,.001) * diffuseColor.r;
+      `);
+    }
     shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
       vec3 p = vBottleLiquidPosition;
       ${blush ? `float pearlescence = .5 + .5 * sin(4.9 * p.y + 2.4 * p.x - 2. * p.z);
       float angle = 1. - abs(dot(normal, normalize(vViewPosition)));
-      vec3 tint = mix(vec3(1.19, .56, .32), vec3(.76, .42, 1.23), pearlescence);
-      outgoingLight += diffuseColor.rgb * tint * (.21 + .25 * angle * angle);
+      vec3 tint = mix(vec3(1.19, .77, .20), vec3(.98, .37, .31), pearlescence);
+      outgoingLight += diffuseColor.rgb * tint * (.14 + .23 * angle * angle);
+      outgoingLight += vec3(.13,.079,.012) * pow(angle, 3.) * pearlescence;
       // Suspended flecks collect in loose patches, with finer dust between them.
       float fleckDensity = .5 + .5 * sin(p.y * 8. + p.x * 5. + sin(p.z * 7.));
-      vec2 dust = bottleFleck(p * 44., .205, .48 + .42 * fleckDensity);
-      vec2 flakes = bottleFleck(p * 23. + vec3(4.3, 8.7, 2.2), .235, .38 + .32 * fleckDensity);
+      vec2 dust = bottleFleck(p * 60., .132, .47 + .39 * fleckDensity);
+      vec2 flakes = bottleFleck(p * 36. + vec3(4.3, 8.7, 2.2), .143, .19 + .31 * fleckDensity);
       float glint = .72 + .28 * pow(max(0., dot(normal, normalize(vec3(-.4, .7, .6)))), 4.);
-      outgoingLight *= 1. - .35 * clamp(dust.y + flakes.y, 0., 1.);
-      outgoingLight += vec3(1., .78, .49) * glint * (dust.x * 2.2 + flakes.x * 3.1);` : `
+      outgoingLight *= 1. - .23 * clamp(dust.y + flakes.y, 0., 1.) * uBlushShimmer;
+      outgoingLight += vec3(1., .80, .53) * glint * (dust.x * 1.9 + flakes.x * 2.6) * uBlushShimmer;` : `
       outgoingLight += pulseLiquidFlecks(p, normal);`}
       #include <opaque_fragment>
     `);
   };
-  material.customProgramCacheKey = () => blush ? 'blush-liquid-flecks-v3' : 'pulse-liquid-flecks';
+  material.customProgramCacheKey = () => blush ? 'blush-liquid-flecks-v4' : 'pulse-liquid-flecks';
 }
 
 /** Tune the classified meshes in the Blush GLB after normal material preparation. */
-export function prepareBlushBottleMaterials(root) {
+export function prepareBlushBottleMaterials(root, tint = getBottleLook().blushTint) {
   const prepared = new Set();
   root.traverse(object => {
     if (!object.isMesh) return;
     const role = object.userData.role;
+    if (role === 'shimmer') object.visible = false;
     for (const material of [object.material].flat()) {
       if (!material || prepared.has(material)) continue;
       if (role === 'glass' && !neckSeat(object) && material.isMeshPhysicalMaterial) {
@@ -289,7 +382,7 @@ export function prepareBlushBottleMaterials(root) {
         material.depthWrite = true;
         prepared.add(material);
       } else if (role === 'liquid' && material.isMeshStandardMaterial) {
-        shadeBottleLiquid(material, true);
+        shadeBottleLiquid(material, tint);
         prepared.add(material);
       }
     }

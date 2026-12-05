@@ -16,6 +16,9 @@ import {productsVisible} from './interactions.js';
 import {MAX_LIVE_BOTTLES} from './visitor-bottle-motion.js';
 import {WALL_TOP_SAFE_FRACTION} from './wall-output.js';
 
+const LIVE_HERO_SCALE = .92;
+const LIVE_HERO_TOP_FRACTION = WALL_TOP_SAFE_FRACTION + .035;
+
 function fadeHero(model,opacity){
  model.traverse(o=>{if(o.isMesh)for(const mat of [o.material].flat()){
   mat.opacity=mat.userData.heroOpacity*opacity;
@@ -57,7 +60,11 @@ function useDisplayBottle(mode, height, reflectionMap, crispGlass = false){
  useEffect(()=>{
   if(reflectionMap)applyBottleReflections(model,reflectionMap);
  },[model,reflectionMap]);
- useEffect(()=>()=>model.traverse(o=>{if(o.isMesh)for(const m of [o.material].flat())m.dispose();}),[model]);
+ useEffect(()=>()=>model.traverse(o=>{
+  if(!o.isMesh)return;
+  if(o.geometry.userData.bottleGeometryCopy)o.geometry.dispose();
+  for(const m of [o.material].flat())m.dispose();
+ }),[model]);
  return model;
 }
 
@@ -112,8 +119,8 @@ function VisitorBottle({ engine, mode, index, reflectionMap, astronautBounds }) 
 
 function Hero({engine,mode,reflectionMap,extra=0,plate,astronautBounds}){
  const {scene}=useThree(),root=useRef(),pose=useRef(),title=useRef();
- const floor=useMemo(()=>new ProductFloor(WALL_TOP_SAFE_FRACTION),[]);
- const model=useDisplayBottle(mode, extra ? .62 : .88, reflectionMap);
+ const floor=useMemo(()=>new ProductFloor(LIVE_HERO_TOP_FRACTION),[]);
+ const model=useDisplayBottle(mode,(extra ? .62 : .88)*(plate ? 1 : LIVE_HERO_SCALE),reflectionMap);
  const label=useMemo(()=>{
   if(extra||plate)return null;
   const canvas=document.createElement('canvas');canvas.width=1024;canvas.height=180;
@@ -209,7 +216,7 @@ function Hero({engine,mode,reflectionMap,extra=0,plate,astronautBounds}){
    // Reserve room for the lockup when the closer view enlarges the bottle.
    const margin=(extra ? .39 : .66)*(framing ? framing.sizeScale/framing.positionScale : 1);
    const yLimit=Math.max(0,engine.wall.height/2-margin);
-   const y=Math.min(m.slot.y,yLimit);
+   const y=Math.min(m.slot.y,yLimit)-engine.wall.height*.045;
    screenToWorld({x:m.slot.x,y:y+(mode==='blush'?0:.09)},framing?.z??3,p);
    root.current.scale.setScalar(scale);
    temp.poseAge+=dt;
@@ -231,7 +238,7 @@ function Hero({engine,mode,reflectionMap,extra=0,plate,astronautBounds}){
  },-.25);
  return <group ref={root} name="HeroProduct" visible={false} userData={{productFloor:true}}>
   <group ref={pose}><primitive object={model}/></group>
-  {label && <mesh ref={title} position={[0,-.60,.18]}><planeGeometry args={[.93,.164]}/>
+  {label && <mesh ref={title} position={[0,-.53,.18]}><planeGeometry args={[.93,.164]}/>
    <meshBasicMaterial map={label} transparent opacity={0} depthWrite={false} toneMapped={false}/>
   </mesh>}
  </group>;

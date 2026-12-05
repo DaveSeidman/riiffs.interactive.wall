@@ -1,4 +1,4 @@
-import React, { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Canvas, useFrame, useLoader, useThree } from '@react-three/fiber';
 import { LevaPanel, useCreateStore } from 'leva';
@@ -11,6 +11,7 @@ import { Atmosphere, Post, Stars } from './Starfield.jsx';
 import { ExperienceEngine } from './engine.js';
 import { CAMERA_Z, interactionDistance } from './scene-space.js';
 import { conformBottleLabels, prepareBlushBottleMaterials, prepareBottleMaterials } from './bottle-materials.js';
+import { getBottleLook, subscribeBottleLook } from './bottle-look.js';
 import { createBlushReflections } from './blush-reflections.js';
 import { bottleLabDefaults, subjectBackground, useBottleLabControls } from './bottle-lab-controls.js';
 import InspectionModel from './bottle-lab-subjects.jsx';
@@ -26,8 +27,39 @@ const labCamera = {
   far: bottleLabDefaults.far,
 };
 
+function labGlassOptics(material) {
+  const aberrationDistance = { value: 1 };
+  const baseCompile = material.onBeforeCompile;
+  const baseCacheKey = material.customProgramCacheKey();
+  const transmission = THREE.ShaderChunk.transmission_pars_fragment
+    .replace('vec3 iors = vec3( ior - halfSpread, ior, ior + halfSpread );', `
+      vec3 iors = vec3( ior - halfSpread, ior, ior + halfSpread );
+      vec3 greenExit = position + getVolumeTransmissionRay( n, v, thickness, ior, modelMatrix );
+      vec4 greenClip = projMatrix * viewMatrix * vec4( greenExit, 1.0 );
+      vec2 greenCoords = greenClip.xy / greenClip.w * 0.5 + 0.5;
+    `)
+    .replace('getTransmissionSample( refractionCoords, roughness, iors[ i ] )',
+      'getTransmissionSample( mix( greenCoords, refractionCoords, uAberrationDistance ), roughness, iors[ i ] )');
+  const compile = shader => {
+    shader.uniforms.uAberrationDistance = aberrationDistance;
+    shader.fragmentShader = 'uniform float uAberrationDistance;\n' + shader.fragmentShader
+      .replace('#include <transmission_pars_fragment>', transmission);
+  };
+  return {
+    aberrationDistance,
+    compile,
+    compileSoftened: (shader, renderer) => {
+      baseCompile.call(material, shader, renderer);
+      compile(shader);
+    },
+    cacheKey: () => 'bottle-lab-aberration',
+    softenedCacheKey: () => 'bottle-lab-aberration-' + baseCacheKey,
+  };
+}
+
 function CenteredBottle({ controls, environments }) {
   const blush = controls.subject === 'Blush';
+  const look = useSyncExternalStore(subscribeBottleLook, getBottleLook);
   const { scene: asset } = useLoader(GLTFLoader,
     `${import.meta.env.BASE_URL}models/products/product-0${blush ? 2 : 1}.glb`);
   const { model, parts } = useMemo(() => {
@@ -36,9 +68,9 @@ function CenteredBottle({ controls, environments }) {
       if (!mesh.isMesh) return;
       mesh.material = Array.isArray(mesh.material) ? mesh.material.map(m => m.clone()) : mesh.material.clone();
     });
-    prepareBottleMaterials(model, blush ? 'blush' : 'pulse');
+    prepareBottleMaterials(model, blush ? 'blush' : 'pulse', look);
     conformBottleLabels(model);
-    if (blush) prepareBlushBottleMaterials(model);
+    if (blush) prepareBlushBottleMaterials(model, look.blushTint);
     const bounds = new THREE.Box3().setFromObject(model);
     const scale = 1.18 / bounds.getSize(new THREE.Vector3()).y;
     model.scale.setScalar(scale);
@@ -66,16 +98,18 @@ function CenteredBottle({ controls, environments }) {
           clearcoat: material.clearcoat,
           side: material.side,
           depthWrite: material.depthWrite,
-          compile: material.onBeforeCompile,
-          cacheKey: material.customProgramCacheKey,
+          optics: shell && material.isMeshPhysicalMaterial ? labGlassOptics(material) : null,
         })),
       });
     });
     return { model, parts };
-  }, [asset, blush]);
+  }, [asset, blush, look]);
 
   useEffect(() => () => {
-    for (const { materials } of parts) for (const { material } of materials) material.dispose();
+    for (const { mesh, materials } of parts) {
+      if (mesh.geometry.userData.bottleGeometryCopy) mesh.geometry.dispose();
+      for (const { material } of materials) material.dispose();
+    }
   }, [parts]);
 
   useLayoutEffect(() => {
@@ -85,7 +119,7 @@ function CenteredBottle({ controls, environments }) {
       : c.environment === 'Off' ? null : environments?.room;
     const tint = new THREE.Color(c.liquidTint);
     for (const { mesh, role, shell, section, materials } of parts) {
-      mesh.visible = (role !== 'label' || c.labels) && (role !== 'shimmer' || c.shimmer);
+      mesh.visible = (role !== 'label' || c.labels) && (role !== 'shimmer' || (!blush && c.shimmer));
       mesh.castShadow = c.shadows && (role === 'liquid' || (shell && c.glassShadow));
       mesh.receiveShadow = c.shadows && (shell || role === 'liquid');
       for (const base of materials) {
@@ -101,13 +135,16 @@ function CenteredBottle({ controls, environments }) {
         if (role === 'liquid') {
           m.roughness = clamp(base.roughness + c.liquidRoughness, 0, 1);
           m.color.copy(base.color).multiply(tint);
+          if (m.userData.blushShimmer) m.userData.blushShimmer.value = Number(c.shimmer);
         }
         if (!shell || !m.isMeshPhysicalMaterial) continue;
+        const hadDispersion = m.dispersion > 0;
         m.roughness = clamp(base.roughness + c.glassRoughness, 0, 1);
         m.transmission = base.transmission * c.transmission;
         m.thickness = Math.max(0, base.thickness + c.thickness);
         m.ior = clamp(base.ior + c.ior, 1, 2.333);
         m.dispersion = Math.max(0, base.dispersion + c.dispersion);
+        base.optics.aberrationDistance.value = c.aberrationDistance;
         m.specularIntensity = base.specular * c.glassSpecular;
         m.clearcoat = clamp(base.clearcoat + c.glassCoat, 0, 1);
         m.normalScale.copy(base.normalScale).multiplyScalar(c.glassNormal);
@@ -117,11 +154,11 @@ function CenteredBottle({ controls, environments }) {
         m.polygonOffsetFactor = c.polygonFactor;
         m.polygonOffsetUnits = c.polygonUnits;
         const side = sideOptions[c.glassSide] ?? base.side;
-        const compile = c.softenJoin ? base.compile : THREE.Material.prototype.onBeforeCompile;
-        if (m.side !== side || m.onBeforeCompile !== compile) {
+        const compile = c.softenJoin ? base.optics.compileSoftened : base.optics.compile;
+        if (m.side !== side || m.onBeforeCompile !== compile || hadDispersion !== (m.dispersion > 0)) {
           m.side = side;
           m.onBeforeCompile = compile;
-          m.customProgramCacheKey = c.softenJoin ? base.cacheKey : THREE.Material.prototype.customProgramCacheKey;
+          m.customProgramCacheKey = c.softenJoin ? base.optics.softenedCacheKey : base.optics.cacheKey;
           m.needsUpdate = true;
         }
       }

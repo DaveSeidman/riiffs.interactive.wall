@@ -54,6 +54,7 @@ export class AstronautSwimmer {
   }
   update(root, motion) {
     const t=motion.time, cycle=t*Math.PI*2/9;
+    const legCycle=t*Math.PI*2/18;
     for (const {bone,rest} of this.bones.values()) bone.quaternion.copy(rest);
     root.updateMatrixWorld(true);
     const orientation=root.getWorldQuaternion(new THREE.Quaternion());
@@ -83,8 +84,14 @@ export class AstronautSwimmer {
         // Align the elbow and hand in the same direction for a clear held point.
         for (const limb of ['upper_arm','forearm','hand']) this.aim(limb+side,direction,motion.point);
       }
-      this.aim('thigh'+side,world(sign*.12,-.92,-.26+.08*Math.sin(cycle*1.05+sign)));
-      this.aim('shin'+side,world(sign*.09,-.78,-.62+.10*Math.sin(cycle*1.05+sign+.7)));
+      const legPhase=legCycle+(side==='L'?0:2.45);
+      const drift=Math.sin(legPhase);
+      const knee=Math.sin(legPhase-.58);
+      const sway=Math.sin(legPhase*.55+.7);
+      this.aim('thigh'+side,world(sign*(.12+.035*sway),-.92,-.26+.12*drift));
+      this.aim('shin'+side,world(sign*(.09+.025*sway),-.78+.06*knee,-.62+.14*knee));
+      // Let the ankle follow the knee as the leg floats into extension.
+      this.bones.get('foot'+side)?.bone.rotateX(.075*Math.sin(legPhase-1.03));
     }
     // Raise the helmet slightly against the body pitch, keeping the visor visible.
     this.aim('head',world(.04*Math.sin(cycle*.5),1,-.25),.65);
