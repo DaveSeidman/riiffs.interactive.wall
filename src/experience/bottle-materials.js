@@ -28,10 +28,17 @@ function addGlassNormal(shell) {
   }
 }
 
-function softenMatingFace(shell, top) {
+function softenMatingFace(shell, top, crispTransmission) {
   shell.geometry.computeBoundingBox();
   const { min, max } = shell.geometry.boundingBox;
   const join = new Vector2(top ? max.y : min.y, (max.y - min.y) * .075);
+  let transmission = ShaderChunk.transmission_fragment.replace('material.thickness = thickness;',
+    'material.thickness = thickness * (1. - .82 * joinFace);');
+  if (crispTransmission) {
+    // Limit refraction mip blur without flattening the glass reflections.
+    transmission = transmission.replace('n, v, material.roughness,',
+      'n, v, min(material.roughness, .085),');
+  }
   for (const material of [shell.material].flat()) {
     if (!material?.isMeshPhysicalMaterial) continue;
     material.onBeforeCompile = shader => {
@@ -57,11 +64,9 @@ function softenMatingFace(shell, top) {
           clearcoatSpecularDirect *= 1. - .85 * joinFace;
           clearcoatSpecularIndirect *= 1. - .85 * joinFace;
         #endif
-      `).replace('#include <transmission_fragment>',
-        ShaderChunk.transmission_fragment.replace('material.thickness = thickness;',
-          'material.thickness = thickness * (1. - .82 * joinFace);'));
+      `).replace('#include <transmission_fragment>', transmission);
     };
-    material.customProgramCacheKey = () => 'bottle-mating-face-v1';
+    material.customProgramCacheKey = () => crispTransmission ? 'pulse-glass-clarity' : 'bottle-mating-face-v1';
     material.needsUpdate = true;
   }
 }
@@ -162,8 +167,8 @@ export function prepareBottleMaterials(root, mode, look = getBottleLook()) {
       const separate = material => baseMaterials.includes(material) ? material.clone() : material;
       cap.object.material = Array.isArray(cap.object.material)
         ? cap.object.material.map(separate) : separate(cap.object.material);
-      softenMatingFace(base.object, true);
-      softenMatingFace(cap.object, false);
+      softenMatingFace(base.object, true, mode === 'pulse');
+      softenMatingFace(cap.object, false, mode === 'pulse');
     }
     if (gap > 0) for (const seat of seats) {
       const bounds = new Box3().setFromObject(seat);

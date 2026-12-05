@@ -113,3 +113,18 @@ test("the glass halves shade their own mating faces and the neck seat clears bot
   assert.equal(seat.material.side, THREE.FrontSide);
   assert.equal(seat.material.clearcoat, 0);
 });
+
+test("Pulse limits the refraction blur while preserving glass reflection roughness", () => {
+  const optical = new THREE.MeshPhysicalMaterial({ transmission: 1, roughness: .15 });
+  const body = new THREE.Mesh(new THREE.BoxGeometry(1, 1, .6), optical);
+  const cap = new THREE.Mesh(new THREE.BoxGeometry(1, 1, .6), optical.clone());
+  cap.position.y = 1.1;
+  body.userData.role = cap.userData.role = "glass";
+  prepareBottleMaterials(new THREE.Group().add(body, cap), "pulse");
+  for (const shell of [body, cap]) {
+    assert.equal(shell.material.roughness, .15);
+    const shader = { ...THREE.ShaderLib.physical, uniforms: {} };
+    shell.material.onBeforeCompile(shader);
+    assert.match(shader.fragmentShader, /n, v, min\(material\.roughness, \.085\),/);
+  }
+});
