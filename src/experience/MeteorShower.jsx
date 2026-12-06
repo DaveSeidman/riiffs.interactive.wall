@@ -8,8 +8,10 @@ import { BONES, projectJoint } from './body.js';
 import { depthScale, screenToWorld, worldToScreen } from './scene-space.js';
 import { smoothMotion } from './smooth-motion.js';
 import { blushDustFalloff } from './fluid-shaders.js';
+import { WALL_OUTPUT_HEIGHT } from './wall-output.js';
 
 const SEGMENTS = 96;
+const GLOW_POINTS = 72;
 const CONTROL_SEGMENTS = 24;
 const PARTICLES_PER_SIDE = 228;
 const PARTICLE_COUNT = PARTICLES_PER_SIDE * 2;
@@ -107,18 +109,24 @@ const particleFragment = `
 
 const glowVertex = `
   attribute float aDistance;
-  varying float vDistance, vAcross;
+  uniform vec2 uReach;
+  uniform float uLength, uHeight, uAge, uOpacity, uDiameter;
+  varying float vAlong, vFlow, vOpacity;
   void main() {
-    vDistance = aDistance;
-    vAcross = uv.y * 2. - 1.;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
+    float edge = min(aDistance, uLength - aDistance);
+    float reach = max(uReach.x - aDistance, uReach.y - (uLength - aDistance));
+    vAlong = aDistance / uHeight;
+    vFlow = mix(-uAge, uAge, smoothstep(.42, .58, aDistance / max(.001, uLength)));
+    vOpacity = uOpacity * smoothstep(0., uHeight * .14, reach)
+      * smoothstep(0., uHeight * .18, edge);
+    gl_PointSize = uDiameter * (.94 + .06 * sin(vAlong * 13. + uAge * .7));
+    gl_Position = vOpacity < .001 ? vec4(2.,2.,2.,1.) : projectionMatrix * modelViewMatrix * vec4(position, 1.);
   }
 `;
 const glowFragment = `
-  uniform vec2 uReach;
-  uniform float uLength, uHeight, uAge, uOpacity;
+  uniform float uAge;
   uniform vec3 uTint;
-  varying float vDistance, vAcross;
+  varying float vAlong, vFlow, vOpacity;
 
   float hash(vec2 p) {
     return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453);
@@ -130,20 +138,14 @@ const glowFragment = `
       mix(hash(cell+vec2(0.,1.)), hash(cell+vec2(1.,1.)), f.x), f.y);
   }
   void main() {
-    float edgeDistance = min(vDistance, uLength - vDistance);
-    float reach = max(uReach.x - vDistance, uReach.y - (uLength - vDistance));
-    float reveal = smoothstep(0., uHeight * .11, reach)
-      * smoothstep(0., uHeight * .17, edgeDistance);
-    if (reveal < .001) discard;
-    float along = vDistance / uHeight;
-    float flow = mix(-uAge, uAge, smoothstep(.42, .58, vDistance / max(.001, uLength)));
-    float bend = noise(vec2(along * 7. + flow * .81, uAge * .53)) - .5;
-    float across = vAcross - bend * .68;
-    vec2 detail = vec2(along * 12. + flow * 1.13, across * 3.1);
+    vec2 p = gl_PointCoord * 2. - 1.;
+    float radius = length(p);
+    if (radius > 1.) discard;
+    vec2 detail = p * 2.1 + vec2(vAlong * 9. + vFlow, uAge * .38);
     float grain = noise(detail) * .68 + noise(detail * 2.43 + 9.1) * .32;
-    float wisps = smoothstep(.22, .81, grain);
-    float softness = exp(-across * across * 3.4) * (1.-smoothstep(.63, 1., abs(vAcross)));
-    gl_FragColor = vec4(uTint, uOpacity * reveal * softness * (.20 + .80 * wisps));
+    float wisps = .40 + .60 * smoothstep(.19, .81, grain);
+    float softness = exp(-radius * radius * 3.4) * (1.-smoothstep(.53, 1., radius));
+    gl_FragColor = vec4(uTint, vOpacity * softness * wisps);
   }
 `;
 
@@ -176,13 +178,15 @@ export default function MeteorShower({ engine, preview, mode }) {
   }, []);
   const geometry = useMemo(particleGeometry, []);
   const glowGeometry = useMemo(() => {
-    const strip = new THREE.PlaneGeometry(2, 2, SEGMENTS, 1);
-    strip.setAttribute('aDistance', new THREE.BufferAttribute(new Float32Array((SEGMENTS + 1) * 2), 1));
-    return strip;
+    const wisps = new THREE.BufferGeometry();
+    wisps.setAttribute('position', new THREE.BufferAttribute(new Float32Array(GLOW_POINTS * 3), 3));
+    wisps.setAttribute('aDistance', new THREE.BufferAttribute(new Float32Array(GLOW_POINTS), 1));
+    return wisps;
   }, []);
   const glowUniforms = useMemo(() => ({
     uReach: { value: new THREE.Vector2() }, uLength: { value: 0 },
     uHeight: { value: 1 }, uAge: { value: 0 }, uOpacity: { value: 0 },
+    uDiameter: { value: WALL_OUTPUT_HEIGHT * .17 },
     uTint: { value: new THREE.Color(blush ? '#ff9ac2' : '#b277ff') },
   }), [blush]);
   const uniforms = useMemo(() => ({
@@ -345,9 +349,14 @@ export default function MeteorShower({ engine, preview, mode }) {
         state.point.copy(state.samples[index]).lerp(state.samples[index + 1], fraction);
         const before = state.samples[Math.max(0, index - 1)], after = state.samples[Math.min(SEGMENTS, index + 2)];
         const dx = after.x - before.x, dy = after.y - before.y;
-        const angle = particle.phase + (side === 0 ? 1 : -1) * traveled / (wall.height * .63) * Math.PI * 2;
+        const turns = traveled / (wall.height * .63);
+        const pitch = .76 + .48 * aStyle.getZ(i);
+        const wobble = Math.sin(turns * 4.6 + particle.phase) * .43
+          + Math.sin(turns * 7.3 - particle.phase) * .19;
+        const angle = particle.phase + (side === 0 ? 1 : -1) * (turns * pitch * Math.PI * 2 + wobble);
         front = Math.sin(angle);
-        const radius = wall.height * .042 * particle.spread
+        const spread = .94 + .22 * Math.sin(turns * 3.2 + particle.phase * 1.7);
+        const radius = wall.height * .042 * particle.spread * spread
           * THREE.MathUtils.smoothstep(traveled, 0, feather * 2)
           * THREE.MathUtils.smoothstep(end - traveled, 0, feather * 2);
         const lateral = radius * Math.cos(angle) / Math.max(.0001, Math.hypot(dx, dy));
@@ -363,6 +372,7 @@ export default function MeteorShower({ engine, preview, mode }) {
       if (particle.joined && particle.distance >= end) {
         particle.distance = 0;
         particle.age = -.46 - seed * .6;
+        particle.phase = (particle.phase + 1.1 + seed * 1.5) % (Math.PI * 2);
         particle.launched = false;
         particle.joined = false;
       }
@@ -375,22 +385,21 @@ export default function MeteorShower({ engine, preview, mode }) {
     u.uLength.value = length;
     u.uHeight.value = wall.height;
     u.uAge.value = state.time;
-    u.uOpacity.value = state.alpha * (blush ? .13 : .19);
+    const spacing = length / (GLOW_POINTS - 1);
+    u.uOpacity.value = state.alpha * (blush ? .12 : .17) * Math.min(1, spacing / (wall.height * .10));
     u.uReach.value.set(state.glowReach[0].distance, state.glowReach[1].distance);
-    const strip = glowGeometry.getAttribute('position'), distances = glowGeometry.getAttribute('aDistance');
-    for (let i = 0; i <= SEGMENTS; i++) {
-      const point = state.samples[i];
-      const before = state.samples[Math.max(0, i - 2)], after = state.samples[Math.min(SEGMENTS, i + 2)];
-      const dx = after.x - before.x, dy = after.y - before.y;
-      const width = wall.height * .12 / Math.max(.0001, Math.hypot(dx, dy));
-      const z = point.z - .035;
-      const scale = depthScale(z);
-      strip.setXYZ(i, (point.x - dy * width) * scale, (point.y + dx * width) * scale, z);
-      strip.setXYZ(i + SEGMENTS + 1, (point.x + dy * width) * scale, (point.y - dx * width) * scale, z);
-      distances.setX(i, state.distance[i]);
-      distances.setX(i + SEGMENTS + 1, state.distance[i]);
+    const wisps = glowGeometry.getAttribute('position'), distances = glowGeometry.getAttribute('aDistance');
+    let index = 0;
+    for (let i = 0; i < GLOW_POINTS; i++) {
+      const distance = i * spacing;
+      while (index < SEGMENTS - 1 && state.distance[index + 1] < distance) index++;
+      const fraction = (distance - state.distance[index]) / Math.max(.0001, state.distance[index + 1] - state.distance[index]);
+      state.point.copy(state.samples[index]).lerp(state.samples[index + 1], fraction);
+      screenToWorld(state.point, state.point.z - .06, state.point);
+      wisps.setXYZ(i, state.point.x, state.point.y, state.point.z);
+      distances.setX(i, distance);
     }
-    strip.needsUpdate = distances.needsUpdate = true;
+    wisps.needsUpdate = distances.needsUpdate = true;
   });
   return <group ref={root} name="MeteorShowerPreview" visible={false}>
     {preview && <lineSegments ref={figures} name="MeteorDemoPoses" frustumCulled={false} renderOrder={10}>
@@ -399,11 +408,10 @@ export default function MeteorShower({ engine, preview, mode }) {
       </bufferGeometry>
       <lineBasicMaterial color="#b8d7ff" transparent opacity={.48} depthWrite={false} depthTest={false} toneMapped={false} />
     </lineSegments>}
-    <mesh ref={glow} name="MeteorGlow" geometry={glowGeometry} frustumCulled={false} renderOrder={8}>
+    <points ref={glow} name="MeteorGlow" geometry={glowGeometry} frustumCulled={false} renderOrder={8}>
       <shaderMaterial vertexShader={glowVertex} fragmentShader={glowFragment} uniforms={glowUniforms}
-        blending={THREE.AdditiveBlending} side={THREE.DoubleSide} forceSinglePass
-        transparent depthWrite={false} toneMapped={false} />
-    </mesh>
+        blending={THREE.AdditiveBlending} transparent depthWrite={false} toneMapped={false} />
+    </points>
     <points ref={stars} name="MeteorStars" geometry={geometry} frustumCulled={false} renderOrder={9}>
       <shaderMaterial vertexShader={particleVertex} fragmentShader={particleFragment} uniforms={uniforms} defines={defines} transparent
         blending={blush ? THREE.NormalBlending : THREE.AdditiveBlending} depthWrite={false} toneMapped={false} />
