@@ -7,7 +7,7 @@ import {
 import { BONES, projectJoint } from './body.js';
 import { depthScale, screenToWorld, worldToScreen } from './scene-space.js';
 import { smoothMotion } from './smooth-motion.js';
-import { BLUSH_DUST_COLOR, blushDustFalloff } from './fluid-shaders.js';
+import { blushDustFalloff } from './fluid-shaders.js';
 
 const SEGMENTS = 96;
 const CONTROL_SEGMENTS = 24;
@@ -60,14 +60,15 @@ const particleVertex = `
   }
 `;
 const particleFragment = `
-  uniform vec3 uDustColor;
+  uniform vec3 uDustRose, uDustPink;
   varying float vLight, vSeed, vHue;
   ${blushDustFalloff}
   void main() {
     float r = length(gl_PointCoord - .5) * 2.;
     if (r > 1. || vLight < .001) discard;
     #ifdef BLUSH_METEORS
-      gl_FragColor = vec4(uDustColor, blushDustAlpha(r) * min(vLight * .52, .94));
+      vec3 pink = mix(uDustRose, uDustPink, vHue);
+      gl_FragColor = vec4(pink, blushDustAlpha(r) * min(vLight * .52, .94));
     #else
     float core = exp(-r*r*24.);
     float halo = exp(-r*r*5.)*.20;
@@ -108,7 +109,9 @@ export default function MeteorShower({ engine, preview, mode }) {
   }, []);
   const geometry = useMemo(particleGeometry, []);
   const uniforms = useMemo(() => ({
-    uEchoPhase: { value: 0 }, uDustColor: { value: new THREE.Color(BLUSH_DUST_COLOR) },
+    uEchoPhase: { value: 0 },
+    uDustRose: { value: new THREE.Color('#ff669d') },
+    uDustPink: { value: new THREE.Color('#ffb0cb') },
   }), []);
   const defines = useMemo(() => blush ? { BLUSH_METEORS: 1 } : {}, [blush]);
   const figureBuffer = useMemo(() => [new Float32Array(BONES.length * 4 * 3), 3], []);
