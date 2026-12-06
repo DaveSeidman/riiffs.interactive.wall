@@ -2,6 +2,8 @@ import { effectProjection } from './effect-projection.js';
 import { makePerson } from './body.js';
 
 export const METEOR_HOLD_SECONDS = 1.5;
+export const METEOR_MAX_SPEED = 1.15;
+export const METEOR_MAX_ACCELERATION = 4;
 const MAX_POSE_GAP = .35;
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
 const mix = (a, b, amount) => a + (b - a) * amount;
@@ -13,6 +15,30 @@ const smoothMax = (a, b, width) => {
   const blend = Math.max(0, width - Math.abs(a - b)) / width;
   return Math.max(a, b) + blend * blend * width * .25;
 };
+
+// Screen-space motion with finite acceleration and a braking distance. Depth
+// counts less than screen displacement so a loop can still swing behind a planet.
+export function advanceMeteorPoint(point, velocity, target, dt, wallHeight) {
+  if (dt <= 0) return;
+  const depthWeight = .13;
+  const dx = target.x - point.x, dy = target.y - point.y, dz = (target.z - point.z) * depthWeight;
+  const distance = Math.hypot(dx, dy, dz);
+  const maxSpeed = METEOR_MAX_SPEED * wallHeight;
+  const maxAcceleration = METEOR_MAX_ACCELERATION * wallHeight;
+  const approach = distance > 0
+    ? Math.min(maxSpeed, distance * 7, Math.sqrt(2 * maxAcceleration * distance)) / distance : 0;
+
+  const vx = velocity.x, vy = velocity.y, vz = velocity.z * depthWeight;
+  const dvx = dx * approach - vx, dvy = dy * approach - vy, dvz = dz * approach - vz;
+  const magnitude = Math.hypot(dvx, dvy, dvz);
+  const throttle = magnitude > 0 ? Math.min(1, maxAcceleration * dt / magnitude) : 1;
+  velocity.x = vx + dvx * throttle;
+  velocity.y = vy + dvy * throttle;
+  velocity.z = (vz + dvz * throttle) / depthWeight;
+  point.x += (vx + velocity.x) * .5 * dt;
+  point.y += (vy + velocity.y) * .5 * dt;
+  point.z += (vz / depthWeight + velocity.z) * .5 * dt;
+}
 
 export function meteorDemoPose(id, x, wall) {
   return makePerson(id, x, .62, 0, wall, "hands-up");

@@ -1,13 +1,36 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DEFAULT_WALL as wall, makePerson } from '../src/experience/body.js';
-import { METEOR_HOLD_SECONDS, MeteorGesture, meteorDemoPose, meteorLaunchHeight, meteorPath } from '../src/experience/meteor-shower.js';
+import {
+  advanceMeteorPoint, METEOR_HOLD_SECONDS, METEOR_MAX_ACCELERATION, METEOR_MAX_SPEED,
+  MeteorGesture, meteorDemoPose, meteorLaunchHeight, meteorPath,
+} from '../src/experience/meteor-shower.js';
 
 const at = (id, x) => meteorDemoPose(id, x, wall);
 const updateThrough = (gesture, people, start, end) => {
   for (let tick = start; tick <= end; tick++) gesture.update(people, wall, tick / 20);
   return gesture.pair;
 };
+
+test('path motion gains speed, brakes, and keeps its momentum through a sudden target reversal', () => {
+  const point = { x: 0, y: 0, z: 0 }, velocity = { x: 0, y: 0, z: 0 };
+  const target = { x: 5, y: 0, z: 0 }, dt = 1 / 60;
+  const advance = () => {
+    const previous = velocity.x;
+    advanceMeteorPoint(point, velocity, target, dt, wall.height);
+    assert.ok(Math.abs(velocity.x) <= METEOR_MAX_SPEED * wall.height + 1e-9);
+    assert.ok(Math.abs(velocity.x - previous) <= METEOR_MAX_ACCELERATION * wall.height * dt + 1e-9);
+  };
+  advance();
+  assert.ok(point.x > 0 && point.x < .01);
+  for (let step = 0; step < 45; step++) advance();
+  assert.ok(velocity.x > 2);
+  target.x = -2;
+  advance();
+  assert.ok(velocity.x > 0);
+  for (let step = 0; step < 270; step++) advance();
+  assert.ok(Math.abs(point.x - target.x) < .005 && Math.abs(velocity.x) < .005);
+});
 
 test('two nearby poses on the same side can trigger after both hands stay up for 1.5 seconds', () => {
   const gesture = new MeteorGesture(), left = at(1, -2.5), right = at(2, -2.25);

@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import { MeteorGesture, meteorDemoPose, meteorPath } from './meteor-shower.js';
+import { advanceMeteorPoint, MeteorGesture, meteorDemoPose, meteorPath } from './meteor-shower.js';
 import { BONES, projectJoint } from './body.js';
 import { depthScale, screenToWorld, worldToScreen } from './scene-space.js';
+import { smoothMotion } from './smooth-motion.js';
 
 const SEGMENTS = 96;
 const MARKERS = 6;
@@ -25,21 +26,55 @@ function guideGeometry() {
     }
   }
   geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geometry.setAttribute('aDistance', new THREE.BufferAttribute(new Float32Array((SEGMENTS + 1) * 2), 1));
   geometry.setIndex(indices);
   return geometry;
 }
 
+const guideVertex = `
+  attribute float aDistance;
+  varying float vDistance;
+  varying vec3 vColor;
+  void main() {
+    vDistance = aDistance;
+    vColor = color;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
+  }
+`;
+const guideFragment = `
+  uniform vec2 uReach;
+  uniform float uLength, uFeather, uOpacity;
+  varying float vDistance;
+  varying vec3 vColor;
+  void main() {
+    float lead = max(uReach.x - vDistance, uReach.y - (uLength - vDistance));
+    float opacity = uOpacity * smoothstep(0., uFeather, lead);
+    if (opacity < .001) discard;
+    gl_FragColor = vec4(vColor, opacity);
+    #include <colorspace_fragment>
+  }
+`;
+
 export default function MeteorShower({ engine, preview }) {
   const root = useRef(), guide = useRef(), markers = useRef(), figures = useRef();
   const state = useMemo(() => ({
-    gesture: new MeteorGesture(), alpha: 0, time: 0, pair: null,
+    gesture: new MeteorGesture(), alpha: 0, time: 0, pair: null, pathReady: false,
     target: Array.from({ length: SEGMENTS + 1 }, () => new THREE.Vector3()),
     shown: Array.from({ length: SEGMENTS + 1 }, () => new THREE.Vector3()),
+    velocity: Array.from({ length: SEGMENTS + 1 }, () => new THREE.Vector3()),
     distance: new Float32Array(SEGMENTS + 1),
+    reveal: Array.from({ length: 2 }, () => ({
+      position: new THREE.Vector3(), velocity: new THREE.Vector3(), target: new THREE.Vector3(),
+    })),
+    trails: Array.from({ length: MARKERS * 2 }, (_, i) => ({ distance: 0, age: -(i % MARKERS) * .23 })),
     point: new THREE.Vector3(), scale: new THREE.Vector3(), marker: new THREE.Object3D(),
     demoTime: 0, preview: false,
   }), []);
   const geometry = useMemo(guideGeometry, []);
+  const guideUniforms = useMemo(() => ({
+    uReach: { value: new THREE.Vector2() }, uLength: { value: 0 },
+    uFeather: { value: .1 }, uOpacity: { value: 0 },
+  }), []);
   const figureBuffer = useMemo(() => [new Float32Array(BONES.length * 4 * 3), 3], []);
   useEffect(() => () => geometry.dispose(), [geometry]);
   useEffect(() => {
@@ -52,10 +87,7 @@ export default function MeteorShower({ engine, preview }) {
     if (preview !== state.preview) {
       state.gesture = new MeteorGesture();
       state.preview = preview;
-      state.pair = null;
-      state.alpha = state.time = state.demoTime = 0;
-      root.current.visible = false;
-      root.current.userData.active = false;
+      state.demoTime = 0;
     }
     if (engine.paused && !preview) return;
     const live = source === 'live' || source === 'kinect';
@@ -73,17 +105,16 @@ export default function MeteorShower({ engine, preview }) {
       positions.needsUpdate = true;
     }
     const pair = state.gesture.update(people, wall, stamp, framing);
-    const easing = 1 - Math.exp(-step * 8);
-    const fresh = pair && !state.pair;
-    state.alpha = THREE.MathUtils.lerp(state.alpha, Number(!!pair), easing);
+    smoothMotion(state, 'alpha', Number(!!pair), step, 4.5);
     state.pair = pair ?? state.pair;
-    const drawing = !!state.pair && state.alpha > .012;
+    const drawing = !!pair || (!!state.pair && state.alpha > .002);
     root.current.visible = preview || drawing;
     guide.current.visible = markers.current.visible = drawing;
     root.current.userData.active = !!pair;
     if (!drawing) {
       state.pair = null;
       state.time = 0;
+      state.pathReady = false;
       return;
     }
     state.time += step;
@@ -98,15 +129,37 @@ export default function MeteorShower({ engine, preview }) {
       planets.push({ ...center, hw: radius, hh: radius, z: state.point.z, depthRadius: state.scale.z });
     }
     meteorPath(state.pair.left.wrist, state.pair.right.wrist, wall, planets, state.time, state.target);
-    const positions = geometry.getAttribute('position');
+    const positions = geometry.getAttribute('position'), distances = geometry.getAttribute('aDistance');
     for (let i = 0; i <= SEGMENTS; i++) {
-      const endDistance = Math.min(i, SEGMENTS - i);
-      const follow = THREE.MathUtils.smoothstep(endDistance, 0, SEGMENTS * .12);
-      const point = state.shown[i].lerp(state.target[i], fresh ? 1 : THREE.MathUtils.lerp(1, easing, follow));
+      const point = state.shown[i];
+      if (state.pathReady) advanceMeteorPoint(point, state.velocity[i], state.target[i], step, wall.height);
+      else {
+        point.copy(state.target[i]);
+        state.velocity[i].setScalar(0);
+      }
       if (i > 0) {
         const previous = state.shown[i - 1];
         state.distance[i] = state.distance[i - 1] + Math.hypot(point.x - previous.x, point.y - previous.y);
       }
+    }
+    const middle = state.distance[SEGMENTS / 2], length = state.distance[SEGMENTS];
+    const sideLengths = [middle, length - middle];
+    const feather = wall.height * .065;
+    for (let side = 0; side < state.reveal.length; side++) {
+      const reveal = state.reveal[side];
+      if (!state.pathReady) {
+        reveal.position.setScalar(0);
+        reveal.velocity.setScalar(0);
+      }
+      reveal.target.x = pair ? sideLengths[side] + feather : 0;
+      advanceMeteorPoint(reveal.position, reveal.velocity, reveal.target, step, wall.height);
+    }
+    if (!state.pathReady) {
+      state.trails.forEach((trail, i) => {
+        trail.distance = 0;
+        trail.age = -(i % MARKERS) * .23;
+      });
+      state.pathReady = true;
     }
     for (let i = 0; i <= SEGMENTS; i++) {
       const point = state.shown[i], before = state.shown[Math.max(0, i - 1)], after = state.shown[Math.min(SEGMENTS, i + 1)];
@@ -116,23 +169,41 @@ export default function MeteorShower({ engine, preview }) {
       positions.setXYZ(i * 2, state.point.x, state.point.y, state.point.z);
       screenToWorld({ x: point.x + dy * width, y: point.y - dx * width }, point.z, state.point);
       positions.setXYZ(i * 2 + 1, state.point.x, state.point.y, state.point.z);
+      distances.setX(i * 2, state.distance[i]);
+      distances.setX(i * 2 + 1, state.distance[i]);
     }
     positions.needsUpdate = true;
-    guide.current.material.opacity = state.alpha * .68;
+    distances.needsUpdate = true;
+    const reaches = state.reveal.map(side => Math.max(0, side.position.x));
+    const uniforms = guide.current.material.uniforms;
+    uniforms.uReach.value.set(...reaches);
+    uniforms.uLength.value = length;
+    uniforms.uFeather.value = feather;
+    uniforms.uOpacity.value = state.alpha * .68;
     markers.current.material.opacity = state.alpha;
-    const middle = state.distance[SEGMENTS / 2], length = state.distance[SEGMENTS];
     for (let i = 0; i < MARKERS * 2; i++) {
-      const phase = state.time * .61 - (i % MARKERS) / MARKERS;
-      const travel = Math.max(0, phase) % 1;
-      const distance = i < MARKERS ? middle * travel : THREE.MathUtils.lerp(length, middle, travel);
+      const side = i < MARKERS ? 0 : 1;
+      const trail = state.trails[i], end = sideLengths[side];
+      trail.age += step;
+      const speed = wall.height * 1.05 * THREE.MathUtils.smoothstep(trail.age, 0, .36);
+      trail.distance += speed * step;
+      const traveled = Math.min(trail.distance, end);
+      const distance = side === 0 ? traveled : length - traveled;
+      const visibility = THREE.MathUtils.smoothstep(traveled, 0, feather)
+        * THREE.MathUtils.smoothstep(end - traveled, 0, feather)
+        * THREE.MathUtils.smoothstep(reaches[side] - traveled, 0, feather);
       let index = 0;
       while (index < SEGMENTS - 1 && state.distance[index + 1] < distance) index++;
       const fraction = (distance - state.distance[index]) / Math.max(.0001, state.distance[index + 1] - state.distance[index]);
       state.point.copy(state.shown[index]).lerp(state.shown[index + 1], fraction);
       screenToWorld(state.point, state.point.z + .014, state.marker.position);
-      state.marker.scale.setScalar(phase < 0 ? 0 : depthScale(state.point.z) * wall.height * (.005 + travel * .002));
+      state.marker.scale.setScalar(visibility * depthScale(state.point.z) * wall.height * .006);
       state.marker.updateMatrix();
       markers.current.setMatrixAt(i, state.marker.matrix);
+      if (trail.distance >= end) {
+        trail.distance = 0;
+        trail.age = -.18;
+      }
     }
     markers.current.instanceMatrix.needsUpdate = true;
   });
@@ -144,7 +215,8 @@ export default function MeteorShower({ engine, preview }) {
       <lineBasicMaterial color="#b8d7ff" transparent opacity={.48} depthWrite={false} depthTest={false} toneMapped={false} />
     </lineSegments>}
     <mesh ref={guide} geometry={geometry} frustumCulled={false} renderOrder={8}>
-      <meshBasicMaterial vertexColors side={THREE.DoubleSide} transparent depthWrite={false} toneMapped={false} />
+      <shaderMaterial vertexShader={guideVertex} fragmentShader={guideFragment} uniforms={guideUniforms}
+        vertexColors side={THREE.DoubleSide} transparent depthWrite={false} toneMapped={false} />
     </mesh>
     <instancedMesh ref={markers} args={[null, null, MARKERS * 2]} frustumCulled={false} renderOrder={9}>
       <sphereGeometry args={[1, 8, 6]} />
