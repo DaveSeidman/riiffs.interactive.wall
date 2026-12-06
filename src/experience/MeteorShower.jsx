@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import {
-  advanceMeteorPoint, MeteorGesture, meteorDemoPose, meteorLaunchPoint, meteorOrbitOffset, meteorPath, meteorStreamSpeed,
+  advanceMeteorPoint, METEOR_STREAM_SPEED, MeteorGesture, meteorDemoPose, meteorLaunchPoint, meteorPath,
 } from './meteor-shower.js';
 import { BONES, projectJoint } from './body.js';
 import { depthScale, screenToWorld, worldToScreen } from './scene-space.js';
@@ -17,9 +17,30 @@ const ECHO_COUNT = 31;
 const ECHO_INTERVAL = .05;
 const POINT_COUNT = PARTICLE_COUNT * (ECHO_COUNT + 1);
 const EMISSION_SPACING = .09;
-const SWIRL_SECONDS = 1.38;
-const LAUNCH_SECONDS = .84;
+const LAUNCH_TANGENT_SECONDS = .84;
+const LAUNCH_SAMPLES = 10;
 const HAND_DEPTH = 3.05;
+
+function followLaunch(particle, join, arrival, distances, point) {
+  const { origin, launchVelocity, distance } = particle;
+  let x = origin.x, y = origin.y;
+  for (let i = 1; i <= LAUNCH_SAMPLES; i++) {
+    meteorLaunchPoint(origin, launchVelocity, join, arrival, i / LAUNCH_SAMPLES, LAUNCH_TANGENT_SECONDS, point);
+    distances[i] = distances[i - 1] + Math.hypot(point.x - x, point.y - y);
+    x = point.x;
+    y = point.y;
+  }
+  if (distance >= distances[LAUNCH_SAMPLES]) {
+    particle.distance -= distances[LAUNCH_SAMPLES];
+    particle.joined = true;
+    return false;
+  }
+  let index = 0;
+  while (distances[index + 1] < distance) index++;
+  const fraction = (distance - distances[index]) / Math.max(.0001, distances[index + 1] - distances[index]);
+  meteorLaunchPoint(origin, launchVelocity, join, arrival, (index + fraction) / LAUNCH_SAMPLES, LAUNCH_TANGENT_SECONDS, point);
+  return true;
+}
 
 function particleGeometry() {
   const geometry = new THREE.BufferGeometry();
@@ -100,11 +121,13 @@ export default function MeteorShower({ engine, preview, mode }) {
         position: new THREE.Vector3(), velocity: new THREE.Vector3(), target: new THREE.Vector3(),
       })),
       particles: Array.from({ length: PARTICLE_COUNT }, (_, i) => ({
-        distance: 0, age: 0, swirlAge: -1, entryAngle: 0,
+        distance: 0, age: 0, kick: 0,
         phase: i * 2.39996323, spread: .62 + ((i + 1) * .618034 % 1) * .62,
-        launched: false, origin: new THREE.Vector3(), launchVelocity: new THREE.Vector2(),
+        launched: false, joined: false, origin: new THREE.Vector3(), launchVelocity: new THREE.Vector2(),
       })),
-      point: new THREE.Vector3(), scale: new THREE.Vector3(), offset: new THREE.Vector3(), arrival: new THREE.Vector2(),
+      point: new THREE.Vector3(), scale: new THREE.Vector3(),
+      arrivals: [new THREE.Vector2(), new THREE.Vector2()],
+      launchDistances: new Float32Array(LAUNCH_SAMPLES + 1),
       demoTime: 0, preview: false, echoClock: 0,
     };
   }, []);
@@ -195,8 +218,8 @@ export default function MeteorShower({ engine, preview, mode }) {
       state.particles.forEach((particle, i) => {
         particle.distance = 0;
         particle.age = -(i % PARTICLES_PER_SIDE) * EMISSION_SPACING;
-        particle.swirlAge = -1;
         particle.launched = false;
+        particle.joined = false;
       });
       aLight.array.fill(0, PARTICLE_COUNT);
       state.echoClock = 0;
@@ -214,14 +237,13 @@ export default function MeteorShower({ engine, preview, mode }) {
     }
     stars.current.material.uniforms.uEchoPhase.value = state.echoClock / (ECHO_INTERVAL * (ECHO_COUNT + 1));
     const reaches = state.reveal.map(side => Math.max(0, side.position.x));
-    const center = state.samples[SEGMENTS / 2];
-    const centerDepth = depthScale(center.z);
+    const speed = wall.height * METEOR_STREAM_SPEED;
     const launchPoints = [state.samples[0], state.samples[SEGMENTS]];
     const peopleAtLaunch = [state.pair.left, state.pair.right];
-    const entryAngles = [-6, 6].map(offset => {
-      const approach = state.samples[SEGMENTS / 2 + offset];
-      return Math.atan2(approach.y - center.y, approach.x - center.x);
-    });
+    for (let side = 0; side < 2; side++) {
+      const join = launchPoints[side], next = state.samples[side === 0 ? 1 : SEGMENTS - 1];
+      state.arrivals[side].set(next.x - join.x, next.y - join.y).setLength(speed);
+    }
     for (let i = 0; i < PARTICLE_COUNT; i++) {
       const side = i < PARTICLES_PER_SIDE ? 0 : 1;
       const particle = state.particles[i], end = sideLengths[side];
@@ -234,37 +256,25 @@ export default function MeteorShower({ engine, preview, mode }) {
           continue;
         }
         const person = peopleAtLaunch[side];
-        const wrist = person.wrists[i % 3 === 0 ? 1 - person.hand : person.hand];
+        const wrist = person.wrists[i % 2 === 0 ? 1 - person.hand : person.hand] ?? person.wrist;
         particle.origin.set(wrist.x, wrist.y, HAND_DEPTH);
         particle.launchVelocity.set(wrist.vx * .72 + Math.cos(particle.phase) * wall.height * .07,
           wrist.vy * .72 + Math.sin(particle.phase) * wall.height * .07);
+        particle.kick = Math.min(wall.height * .04, Math.hypot(wrist.vx, wrist.vy) * .25);
         particle.launched = true;
       }
+      const kick = particle.kick * Math.max(0, 1 - particle.age / .24) ** 2;
+      particle.distance += (speed + kick) * Math.min(step, particle.age);
       let visibility, size, front;
-      if (particle.age < LAUNCH_SECONDS) {
-        const join = launchPoints[side], next = state.samples[side === 0 ? 1 : SEGMENTS - 1];
-        state.arrival.set(next.x - join.x, next.y - join.y).setLength(meteorStreamSpeed(end, wall.height));
-        meteorLaunchPoint(particle.origin, particle.launchVelocity, join, state.arrival,
-          particle.age / LAUNCH_SECONDS, LAUNCH_SECONDS, state.point);
-        screenToWorld(state.point, state.point.z, state.point);
+      if (!particle.joined && followLaunch(particle, launchPoints[side], state.arrivals[side], state.launchDistances, state.point)) {
         visibility = THREE.MathUtils.smoothstep(particle.age, 0, .16);
-        size = .48 + .08 * THREE.MathUtils.smoothstep(particle.age, 0, LAUNCH_SECONDS);
+        size = .48 + .08 * THREE.MathUtils.smoothstep(particle.age, 0, .84);
         front = 0;
-      } else if (particle.swirlAge >= 0) {
-        particle.swirlAge = Math.min(SWIRL_SECONDS, particle.swirlAge + step);
-        const age = particle.swirlAge;
-        const fade = 1 - THREE.MathUtils.smoothstep(age, .52, SWIRL_SECONDS);
-        const offset = meteorOrbitOffset(particle.phase, particle.entryAngle, age, seed, wall.height, state.offset);
-        front = offset.z / (wall.height * .12);
-        screenToWorld(center, center.z, state.point).addScaledVector(offset, centerDepth);
-        visibility = fade;
-        size = (.91 + .27 * THREE.MathUtils.smoothstep(age, 0, .28)) * Math.sqrt(fade);
       } else {
-        const speed = meteorStreamSpeed(end - particle.distance, wall.height);
-        particle.distance += speed * Math.min(step, particle.age - LAUNCH_SECONDS);
         const traveled = Math.min(particle.distance, end);
         const distance = side === 0 ? traveled : length - traveled;
-        visibility = THREE.MathUtils.smoothstep(reaches[side] - traveled, 0, feather);
+        visibility = THREE.MathUtils.smoothstep(reaches[side] - traveled, 0, feather)
+          * THREE.MathUtils.smoothstep(end - traveled, 0, feather);
         const life = traveled / Math.max(.0001, end);
         size = .56 + .60 * THREE.MathUtils.smoothstep(life, 0, .54) - .25 * THREE.MathUtils.smoothstep(life, .62, 1);
         let index = 0;
@@ -282,32 +292,17 @@ export default function MeteorShower({ engine, preview, mode }) {
         state.point.x -= dy * lateral;
         state.point.y += dx * lateral;
         state.point.z += front * radius * depthScale(state.point.z) * 1.6;
-        const merge = 1 - THREE.MathUtils.smoothstep(end - traveled, 0, wall.height * .24);
-        if (merge > 0) {
-          const entry = entryAngles[side] + .58 * Math.sin(particle.phase);
-          const offset = meteorOrbitOffset(particle.phase, entry, 0, seed, wall.height, state.offset);
-          const depthOffset = offset.z * centerDepth;
-          const perspective = centerDepth / depthScale(center.z + depthOffset);
-          state.point.x += ((center.x + offset.x) * perspective - center.x) * merge;
-          state.point.y += ((center.y + offset.y) * perspective - center.y) * merge;
-          state.point.z += depthOffset * merge;
-          front = THREE.MathUtils.lerp(front, offset.z / (wall.height * .12), merge);
-          if (particle.distance >= end && particle.age > 0) {
-            particle.entryAngle = entry;
-            particle.swirlAge = 0;
-          }
-        }
-        screenToWorld(state.point, state.point.z, state.point);
       }
+      screenToWorld(state.point, state.point.z, state.point);
       position.setXYZ(i, state.point.x, state.point.y, state.point.z);
       const sparkle = .86 + .14 * Math.sin(particle.age * 3 + particle.phase);
       aLight.setX(i, 1.8 * state.alpha * visibility * sparkle * (.75 + front * .25));
       aRadius.setX(i, size * (7.5 + 12 * aStyle.getW(i) ** 3) * (.85 + front * .15) * (blush ? .9 : 1));
-      if (particle.swirlAge >= SWIRL_SECONDS) {
+      if (particle.joined && particle.distance >= end) {
         particle.distance = 0;
         particle.age = -.46 - seed * .6;
-        particle.swirlAge = -1;
         particle.launched = false;
+        particle.joined = false;
       }
     }
     position.needsUpdate = aLight.needsUpdate = aRadius.needsUpdate = true;

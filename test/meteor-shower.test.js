@@ -3,7 +3,7 @@ import test from 'node:test';
 import { DEFAULT_WALL as wall, makePerson } from '../src/experience/body.js';
 import {
   advanceMeteorPoint, METEOR_HOLD_SECONDS, METEOR_MAX_ACCELERATION, METEOR_MAX_SPEED,
-  MeteorGesture, meteorDemoPose, meteorLaunchHeight, meteorLaunchPoint, meteorOrbitOffset, meteorPath, meteorStreamSpeed,
+  MeteorGesture, meteorDemoPose, meteorLaunchHeight, meteorLaunchPoint, meteorPath,
 } from '../src/experience/meteor-shower.js';
 
 const at = (id, x) => meteorDemoPose(id, x, wall);
@@ -52,22 +52,21 @@ test('path motion gains speed, brakes, and keeps its momentum through a sudden t
   assert.ok(Math.abs(point.x - target.x) < .005 && Math.abs(velocity.x) < .005);
 });
 
-test('tilted meteor orbits cross both sides of the sphere at a constant radius', () => {
-  const samples = Array.from({ length: 83 }, (_, frame) => meteorOrbitOffset(1, .6, frame / 60, .5, wall.height, {}));
-  const radius = Math.hypot(samples[0].x, samples[0].y, samples[0].z);
-  assert.ok(samples.every(({ x, y, z }) => Math.abs(Math.hypot(x, y, z) - radius) < 1e-9));
-  assert.ok(Math.max(...samples.map(p => p.z)) > radius * .80);
-  assert.ok(Math.min(...samples.map(p => p.z)) < -radius * .80);
-  const oppositeTilt = meteorOrbitOffset(-1, .6, .4, .5, wall.height, {});
-  assert.ok(Math.abs(samples[24].z + oppositeTilt.z) < 1e-9);
-});
-
-test('meteor streams brake progressively near the center while still reaching it', () => {
-  const cruising = meteorStreamSpeed(wall.height, wall.height);
-  const braking = meteorStreamSpeed(wall.height * .14, wall.height);
-  const arrival = meteorStreamSpeed(0, wall.height);
-  assert.ok(cruising > braking && braking > arrival);
-  assert.ok(arrival > 0 && arrival < cruising * .3);
+test('each person needs one visible raised hand, and a second hand joins the active pair immediately', () => {
+  const gesture = new MeteorGesture(), left = at(1, -2), right = at(2, 2);
+  left.joints[16].p3.y = left.joints[12].p3.y;
+  right.joints[15].p3 = null;
+  assert.equal(updateThrough(gesture, [left, right], 0, 29), null);
+  const pair = gesture.update([left, right], wall, 30 / 20);
+  assert.deepEqual([pair.left.hand, pair.right.hand], [0, 1]);
+  assert.deepEqual(pair.left.wrists.map(Boolean), [true, false]);
+  assert.deepEqual(pair.right.wrists.map(Boolean), [false, true]);
+  left.joints[16] = at(1, -2).joints[16];
+  assert.deepEqual(gesture.update([left, right], wall, 31 / 20).left.wrists.map(Boolean), [true, true]);
+  left.joints[15].p3.y = left.joints[11].p3.y;
+  assert.equal(gesture.update([left, right], wall, 32 / 20).left.hand, 1);
+  left.joints[16].p3.y = left.joints[12].p3.y;
+  assert.equal(gesture.update([left, right], wall, 33 / 20), null);
 });
 
 test('two nearby poses on the same side can trigger after both hands stay up for 1.5 seconds', () => {
@@ -78,6 +77,7 @@ test('two nearby poses on the same side can trigger after both hands stay up for
   const pair = gesture.update([right, left], wall, 65 / 20);
   assert.deepEqual([pair.left.id, pair.right.id], [1, 2]);
   right.joints[15].p3.y = right.joints[11].p3.y;
+  right.joints[16].p3.y = right.joints[12].p3.y;
   assert.equal(gesture.update([left, right], wall, 66 / 20), null);
 });
 

@@ -4,6 +4,7 @@ import { makePerson } from './body.js';
 export const METEOR_HOLD_SECONDS = 1.5;
 export const METEOR_MAX_SPEED = .60;
 export const METEOR_MAX_ACCELERATION = 1.65;
+export const METEOR_STREAM_SPEED = .135;
 const MAX_POSE_GAP = .35;
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
 const mix = (a, b, amount) => a + (b - a) * amount;
@@ -12,9 +13,6 @@ const smooth = value => {
   return t * t * (3 - 2 * t);
 };
 
-export function meteorStreamSpeed(remaining, wallHeight) {
-  return wallHeight * .135 * (.24 + .76 * smooth(remaining / (wallHeight * .28)));
-}
 const smoothMax = (a, b, width) => {
   const blend = Math.max(0, width - Math.abs(a - b)) / width;
   return Math.max(a, b) + blend * blend * width * .25;
@@ -42,22 +40,6 @@ export function advanceMeteorPoint(point, velocity, target, dt, wallHeight) {
   point.x += (vx + velocity.x) * .5 * dt;
   point.y += (vy + velocity.y) * .5 * dt;
   point.z += (vz / depthWeight + velocity.z) * .5 * dt;
-}
-
-export function meteorOrbitOffset(phase, entry, age, seed, wallHeight, out) {
-  const latitude = (seed - .5) * 1.32;
-  const tilt = (.72 + .55 * seed) * Math.sign(Math.sin(phase * 1.37) || 1);
-  const turn = (age - .19 * (1 - Math.exp(-age / .19))) * 3.85;
-  const radius = wallHeight * (.093 + seed * .024);
-  // The orbit starts at the entry point. Combine its radial vector with a
-  // tilted tangent so the star crosses the front and back of the same shell.
-  const radial = Math.cos(turn), tangent = Math.sin(turn);
-  const across = radial * Math.cos(latitude) - tangent * Math.sin(tilt) * Math.sin(latitude);
-  const east = tangent * Math.cos(tilt);
-  out.x = radius * (across * Math.cos(entry) - east * Math.sin(entry));
-  out.y = radius * (across * Math.sin(entry) + east * Math.cos(entry));
-  out.z = radius * (radial * Math.sin(latitude) + tangent * Math.sin(tilt) * Math.cos(latitude));
-  return out;
 }
 
 export function meteorLaunchPoint(origin, velocity, target, arrival, progress, duration, out) {
@@ -91,18 +73,21 @@ export class MeteorGesture {
     this.stamp = stamp;
     const { project, minVisibility } = effectProjection(wall, framing, .45);
     const next = new Map();
+    const margin = wall.height * .03;
     for (const person of people) {
       const joints = [11, 12, 15, 16].map(index => {
         const joint = person.joints[index];
-        return joint?.p3 && joint.vis >= minVisibility ? project(joint.p3) : null;
+        const point = joint?.p3 && joint.vis >= minVisibility ? project(joint.p3) : null;
+        return point && Number.isFinite(point.x) && Number.isFinite(point.y) ? point : null;
       });
-      if (joints.some(point => !point || !Number.isFinite(point.x) || !Number.isFinite(point.y))) continue;
       const [shoulderL, shoulderR, wristL, wristR] = joints;
-      const bodyX = (shoulderL.x + shoulderR.x) / 2;
-      const margin = wall.height * .03;
-      if (wristL.y < shoulderL.y + margin || wristR.y < shoulderR.y + margin) continue;
+      const raised = [!!(wristL && shoulderL && wristL.y >= shoulderL.y + margin),
+        !!(wristR && shoulderR && wristR.y >= shoulderR.y + margin)];
+      if (!raised[0] && !raised[1]) continue;
+      const bodyX = ((shoulderL ?? shoulderR).x + (shoulderR ?? shoulderL).x) / 2;
       const previous = this.held.get(person.id);
       const wrists = [wristL, wristR].map((wrist, i) => {
+        if (!wrist) return null;
         const last = previous?.wrists[i];
         if (!last) return { ...wrist, vx: 0, vy: 0 };
         const dx = wrist.x - last.x, dy = wrist.y - last.y;
@@ -111,7 +96,7 @@ export class MeteorGesture {
         return { ...wrist, vx: mix(last.vx, dx * inverseTime, response), vy: mix(last.vy, dy * inverseTime, response) };
       });
       next.set(person.id, {
-        id: person.id, bodyX, wrists, since: previous?.since ?? stamp,
+        id: person.id, bodyX, wrists, raised, since: previous?.since ?? stamp,
       });
     }
     this.held = next;
@@ -126,9 +111,11 @@ export class MeteorGesture {
     if (!existingLeft && !existingRight && left.bodyX > right.bodyX) [left, right] = [right, left];
     const facing = (person, partner, previous) => {
       // Keep the same wrist through a crossover so the launch does not jump.
-      const hand = previous?.id === person.id ? previous.hand
-        : Number((person.wrists[1].x - person.wrists[0].x) * (partner.bodyX - person.bodyX) > 0);
-      return { id: person.id, wrist: person.wrists[hand], wrists: person.wrists, hand };
+      const wrists = person.wrists.map((wrist, index) => person.raised[index] ? wrist : null);
+      const hand = previous?.id === person.id && wrists[previous.hand] ? previous.hand
+        : !wrists[0] ? 1 : !wrists[1] ? 0
+          : Number((wrists[1].x - wrists[0].x) * (partner.bodyX - person.bodyX) > 0);
+      return { id: person.id, wrist: wrists[hand], wrists, hand };
     };
     return this.pair = {
       left: facing(left, right, this.pair?.left),
