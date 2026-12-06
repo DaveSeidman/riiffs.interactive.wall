@@ -65,11 +65,19 @@ export class MeteorGesture {
   }
 }
 
-// Build in projected wall units for alignment with the wrists. Z rolls the
-// guide around foreground objects without skewing the curve toward the edges.
+// Keep the launch low on the wall even when a raised wrist projects near the top.
+// Compress the display height smoothly so the launch can still follow a wave.
+export function meteorLaunchHeight(wristY, wallHeight) {
+  const start = -.32 * wallHeight;
+  const range = .15 * wallHeight;
+  return wristY <= start ? wristY : start - range * Math.expm1(-(wristY - start) / range);
+}
+
+// Build in projected wall units so the launch follows the wrist horizontally.
+// Z rolls the guide around foreground objects without skewing the curve.
 export function meteorPath(left, right, wall, obstacles, time, points) {
   const height = wall.height, top = height * .438, bottom = -height * .43;
-  const leftY = left.y, rightY = right.y;
+  const leftY = meteorLaunchHeight(left.y, height), rightY = meteorLaunchHeight(right.y, height);
   const crest = clamp(Math.max(height * .32, (leftY + rightY) * .5 + height * .25), height * .32, top);
   const arch = t => {
     const side = t < .5 ? leftY : rightY;

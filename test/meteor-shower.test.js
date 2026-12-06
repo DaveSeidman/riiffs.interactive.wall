@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DEFAULT_WALL as wall, makePerson } from '../src/experience/body.js';
-import { METEOR_HOLD_SECONDS, MeteorGesture, meteorDemoPose, meteorPath } from '../src/experience/meteor-shower.js';
+import { METEOR_HOLD_SECONDS, MeteorGesture, meteorDemoPose, meteorLaunchHeight, meteorPath } from '../src/experience/meteor-shower.js';
 
 const at = (id, x) => meteorDemoPose(id, x, wall);
 const updateThrough = (gesture, people, start, end) => {
@@ -30,13 +30,14 @@ test('reusing a frozen pose frame does not qualify it and gaps reset the hold', 
   assert.equal(gesture.update([], wall, 62 / 20), null);
 });
 
-test('the route joins the wrists, crests above them, and bends in depth to clear a planet', () => {
+test('the route starts low beneath high wrists, crests above them, and bends in depth to clear a planet', () => {
   const left = { x: -2.7, y: .11 }, right = { x: 2.5, y: .19 };
   const planet = { x: -.85, y: .40, hw: .26, hh: .28, backZ: -.5, ring: true };
   const points = Array.from({ length: 97 }, () => ({}));
   meteorPath(left, right, wall, [planet], 1, points);
   const [first, middle, last] = [points[0], points[48], points.at(-1)];
-  assert.deepEqual([first.x, first.y, last.x, last.y], [left.x, left.y, right.x, right.y]);
+  assert.deepEqual([first.x, last.x], [left.x, right.x]);
+  assert.ok(first.y < last.y && last.y < -.17 * wall.height);
   assert.ok(middle.y > Math.max(left.y, right.y) + .35);
   const near = points.filter(p => Math.abs(p.x - planet.x) < planet.hw);
   assert.ok(near.length > 3);
@@ -45,13 +46,21 @@ test('the route joins the wrists, crests above them, and bends in depth to clear
 });
 
 test('the arc leaves both actual wrist heights gently even near the bottom of the wall', () => {
-  const left = { x: -2.7, y: -1.02 }, right = { x: 2.5, y: -.58 };
+  const left = { x: -2.7, y: -1.02 }, right = { x: 2.5, y: -.76 };
   const points = Array.from({ length: 97 }, () => ({}));
   meteorPath(left, right, wall, [], 1, points);
   assert.deepEqual([points[0].y, points.at(-1).y], [left.y, right.y]);
   assert.ok(Math.abs(points[4].y - left.y) < .06);
   assert.ok(Math.abs(points.at(-5).y - right.y) < .06);
   assert.ok(points[48].y > wall.height * .30);
+});
+
+test('launch height keeps even top-edge hands in the bottom third of the wall', () => {
+  for (const height of [.5, wall.height, 8]) {
+    assert.ok(meteorLaunchHeight(height * .5, height) <= -.17 * height);
+    assert.equal(meteorLaunchHeight(-.35 * height, height), -.35 * height);
+    assert.ok(meteorLaunchHeight(.37 * height, height) < meteorLaunchHeight(.44 * height, height));
+  }
 });
 
 test('the simulator can wave slowly without breaking the hands-up hold', () => {

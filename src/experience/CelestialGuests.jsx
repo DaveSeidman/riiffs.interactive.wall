@@ -3,7 +3,7 @@ import { useFrame, useThree, useLoader } from '@react-three/fiber';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
-import { verticalFov, depthScale, screenToWorld, worldToScreen, ASTRONAUT_BACK_Z } from './scene-space.js';
+import { verticalFov, depthScale, screenToWorld, worldToScreen, ASTRONAUT_BACK_Z, CAMERA_Z } from './scene-space.js';
 import { ASTRONAUT_CLEARANCE_RATIO, ASTRONAUT_HEIGHT, ASTRONAUT_PLANET_YIELD_HEIGHT, AstronautMotion } from './astronaut-motion.js';
 import { AstronautSwimmer } from './astronaut-rig.js';
 import { AstronautAttitude } from './astronaut-attitude.js';
@@ -77,7 +77,7 @@ function AstronautModel({ engine, screenBounds, planets }) {
         right:center.x+extents.right+Math.max(0,leadX)+padding,
         bottom:center.y+extents.bottom+Math.min(0,leadY)-padding,
         top:center.y+extents.top+Math.max(0,leadY)+padding,
-        // While the suit is well behind the planet layer, allow a clean occlusion and keep eclipses possible.
+        // A distant astronaut can cross in front without disrupting an eclipse.
         planetClearance:m.height>ASTRONAUT_PLANET_YIELD_HEIGHT ? {
           left:center.x+Math.min(-suit,extents.left-.04),
           right:center.x+Math.max(suit,extents.right+.04),
@@ -267,7 +267,7 @@ void main(){
  gl_FragColor=vec4(color/max(alpha,.001),alpha);
 }`;
 function EclipseBodies({ engine, plate, astronautBounds, planets }) {
-  const corona=useRef(),sun=useRef(),moon=useRef();
+  const group=useRef(),corona=useRef(),sun=useRef(),moon=useRef();
   const moonHeight=useLoader(THREE.TextureLoader,`${import.meta.env.BASE_URL}textures/moon-height.jpg`);
   const motion=useMemo(()=>new EclipseMotion(),[]);
   const uniforms=useMemo(()=>({time:{value:0},uLockStrength:{value:0},uWall:{value:new THREE.Vector2()},
@@ -311,6 +311,16 @@ function EclipseBodies({ engine, plate, astronautBounds, planets }) {
     }
     // Match the raised crust, rather than the old unit-sphere silhouette.
     const outerRadius=radius*1.08;
+    const sunRadius = radius * depthScale(0);
+    const moonRadius = outerRadius * (.855 / .83) * depthScale(.6);
+    if (!plate) {
+      // Scale about the camera to keep the eclipse framing and put both surfaces
+      // behind the astronaut, including its limbs at the end of a retreat.
+      const front = Math.max(sunRadius * 1.065, .6 + moonRadius);
+      const scale = (CAMERA_Z - ASTRONAUT_BACK_Z + 2) / (CAMERA_Z - front);
+      group.current.position.z = CAMERA_Z * (1 - scale);
+      group.current.scale.setScalar(scale);
+    }
     const coronaUniforms = corona.current.material.uniforms;
     coronaUniforms.time.value = time;
     coronaUniforms.uLockStrength.value = lock;
@@ -321,12 +331,12 @@ function EclipseBodies({ engine, plate, astronautBounds, planets }) {
     corona.current.scale.set(width * depthScale(-.5), height * depthScale(-.5), 1);
     screenToWorld(sunCenter,0,sun.current.position);
     screenToWorld(moonCenter,.6,moon.current.position);
-    sun.current.scale.setScalar(radius*depthScale(0));
-    moon.current.scale.setScalar(outerRadius*(.855/.83)*depthScale(.6));
+    sun.current.scale.setScalar(sunRadius);
+    moon.current.scale.setScalar(moonRadius);
     moon.current.material.uniforms.uSunOffset.value = Math.tanh((sunCenter.x - moonCenter.x) / (radius * 2));
   }, -.15);
   useEffect(()=>()=>{planets.current=[];},[planets]);
-  return <group name="PoseControlledEclipse">
+  return <group ref={group} name="PoseControlledEclipse">
     <mesh ref={sun} name="CrustedGasPlanet" geometry={planetGeometry}>
       <shaderMaterial vertexShader={planetVertex} fragmentShader={planetFragment}
         uniforms={planetUniforms} toneMapped={false}/>

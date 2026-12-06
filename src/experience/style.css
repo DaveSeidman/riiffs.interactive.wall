@@ -898,6 +898,8 @@ input[type="range"]::-webkit-slider-thumb {
   position: relative;
   overflow: hidden;
   touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 .wall-line {
   position: absolute;
@@ -956,6 +958,9 @@ input[type="range"]::-webkit-slider-thumb {
   border-radius: 50%;
   width: 38px;
   height: 38px;
+  pointer-events: none;
+}
+.body-marker > span {
   pointer-events: none;
 }
 .body-marker.selected {
