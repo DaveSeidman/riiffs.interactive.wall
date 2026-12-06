@@ -230,11 +230,19 @@ export const dustVertex = `
   }
 `;
 
+export const BLUSH_DUST_COLOR = '#fff3f8';
+export const blushDustFalloff = `
+  float blushDustAlpha(float r) {
+    return exp(-r*r*3.)*(1.-smoothstep(.7,1.,r));
+  }
+`;
+
 export const dustFragment = `
   uniform vec3 uColor;
   uniform float uAmount;
   varying float vSeed,vFade,vSpeed,vBrightness;
   varying vec2 vDirection;
+  ${blushDustFalloff}
   void main() {
     if(vSeed>uAmount) discard;
     vec2 p=gl_PointCoord-.5;
@@ -242,7 +250,7 @@ export const dustFragment = `
     vec2 uv=vec2(dot(p,vDirection),dot(p,vec2(-vDirection.y,vDirection.x)));
     uv.y*=1.+vSpeed;
     float r=length(uv)*2.;
-    float alpha=exp(-r*r*3.)*(1.-smoothstep(.7,1.,r));
+    float alpha=blushDustAlpha(r);
     gl_FragColor=vec4(uColor,alpha*vFade*vBrightness);
   }
 `;

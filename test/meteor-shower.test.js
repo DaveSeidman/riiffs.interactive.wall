@@ -3,7 +3,7 @@ import test from 'node:test';
 import { DEFAULT_WALL as wall, makePerson } from '../src/experience/body.js';
 import {
   advanceMeteorPoint, METEOR_HOLD_SECONDS, METEOR_MAX_ACCELERATION, METEOR_MAX_SPEED,
-  MeteorGesture, meteorDemoPose, meteorLaunchHeight, meteorOrbitOffset, meteorPath,
+  MeteorGesture, meteorDemoPose, meteorLaunchHeight, meteorLaunchPoint, meteorOrbitOffset, meteorPath,
 } from '../src/experience/meteor-shower.js';
 
 const at = (id, x) => meteorDemoPose(id, x, wall);
@@ -11,6 +11,26 @@ const updateThrough = (gesture, people, start, end) => {
   for (let tick = start; tick <= end; tick++) gesture.update(people, wall, tick / 20);
   return gesture.pair;
 };
+
+test('both wrists retain independent, bounded velocities for the particle launch', () => {
+  const gesture = new MeteorGesture();
+  const left = at(1, -2), right = at(2, 2);
+  updateThrough(gesture, [left, right], 0, 30);
+  left.joints[15].p3.x += .12;
+  left.joints[16].p3.x -= .08;
+  const { wrists } = gesture.update([left, right], wall, 31 / 20).left;
+  assert.ok(wrists[0].vx > 0 && wrists[1].vx < 0);
+  assert.ok(wrists.every(wrist => Math.hypot(wrist.vx, wrist.vy) <= wall.height * .8));
+});
+
+test('a launch starts at the wrist in the direction it is moving and joins the stream', () => {
+  const wrist = { x: 0, y: .8, z: 3 }, drift = { x: .7, y: .2 };
+  const stream = { x: 0, y: -.4, z: 2 }, arrival = { x: -.35, y: 0 }, duration = .84;
+  assert.deepEqual(meteorLaunchPoint(wrist, drift, stream, arrival, 0, duration, {}), wrist);
+  const first = meteorLaunchPoint(wrist, drift, stream, arrival, .01, duration, {});
+  assert.ok(first.x > wrist.x && first.y > wrist.y);
+  assert.deepEqual(meteorLaunchPoint(wrist, drift, stream, arrival, 1, duration, {}), stream);
+});
 
 test('path motion gains speed, brakes, and keeps its momentum through a sudden target reversal', () => {
   const point = { x: 0, y: 0, z: 0 }, velocity = { x: 0, y: 0, z: 0 };

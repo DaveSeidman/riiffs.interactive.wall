@@ -169,7 +169,7 @@ function Toggle({ label, value, onChange }) {
   );
 }
 
-function BlushControls({ settings, change, reset }) {
+function BlushControls({ settings, change, reset, children }) {
   return (
     <div className="inspector-content">
       <div className="control-section">
@@ -236,6 +236,7 @@ function BlushControls({ settings, change, reset }) {
           <RotateCcw size={13} /> Reset fluid
         </button>
       </div>
+      {children}
     </div>
   );
 }
@@ -547,13 +548,13 @@ function App() {
     setMeteorOverride(enabled);
   }, [meteorShower]);
   const toggleMeteorPreview = useCallback(() => {
-    if (source !== "simulation" || mode !== "pulse") return;
+    if (source !== "simulation") return;
     if (!meteorShower) toggleMeteorShower();
     setMeteorPreview(preview => !preview);
-  }, [meteorShower, mode, source, toggleMeteorShower]);
+  }, [meteorShower, source, toggleMeteorShower]);
   useEffect(() => {
-    if (!meteorShower || mode !== "pulse" || source !== "simulation") setMeteorPreview(false);
-  }, [meteorShower, mode, source]);
+    if (!meteorShower || source !== "simulation") setMeteorPreview(false);
+  }, [meteorShower, source]);
   useEffect(() => {
     const key = (e) => {
       if (
@@ -571,7 +572,7 @@ function App() {
         toggleSkeletons();
       if (e.key.toLowerCase() === "m" && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey)
         switchMode();
-      if (mode === "pulse" && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      if (!e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) {
         if (e.key.toLowerCase() === "g") toggleMeteorShower();
         if (e.key.toLowerCase() === "t") toggleMeteorPreview();
       }
@@ -580,7 +581,7 @@ function App() {
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [engine, mode, toggleSkeletons, switchMode, toggleMeteorPreview, toggleMeteorShower]);
+  }, [engine, toggleSkeletons, switchMode, toggleMeteorPreview, toggleMeteorShower]);
   const change = (key, value) => {
     if (key === "skeletons") setSkeletonVisibility(value);
     else setSettings(current => ({ ...current, [key]: value }));
@@ -667,6 +668,14 @@ function App() {
   const people = engine.people;
   const currentScene = SCENES.find(
     (scene) => scene.id === engine.interactions.config.scene,
+  );
+  const meteorControls = (
+    <div className="control-section">
+      <Toggle label="Meteor shower" value={meteorShower} onChange={toggleMeteorShower} />
+      {source === "simulation" && <button className="capture-button" onClick={toggleMeteorPreview}>
+        {meteorPreview ? "Stop meteor preview" : "Preview with two bodies"} <kbd>T</kbd>
+      </button>}
+    </div>
   );
   return (
     <div
@@ -997,18 +1006,13 @@ function App() {
               settings={settings}
               change={change}
               reset={() => setFluidVersion((v) => v + 1)}
-            />
+            >
+              {meteorControls}
+            </BlushControls>
           ) : tab === "scene" ? (
             <>
               <InteractionControls engine={engine} onChange={refresh} />
-              <div className="inspector-content">
-                <div className="control-section">
-                  <Toggle label="Meteor shower" value={meteorShower} onChange={toggleMeteorShower} />
-                  {source === "simulation" && <button className="capture-button" onClick={toggleMeteorPreview}>
-                    {meteorPreview ? "Stop meteor preview" : "Preview with two bodies"} <kbd>T</kbd>
-                  </button>}
-                </div>
-              </div>
+              <div className="inspector-content">{meteorControls}</div>
             </>
           ) : tab === "field" ? (
             <div className="inspector-content">
@@ -1285,7 +1289,7 @@ function App() {
           Press <kbd>M</kbd> for {mode === "pulse" ? "Blush" : "Pulse"}
         </div>
       )}
-      {presentation && mode === "pulse" && (
+      {presentation && (
         <button className="exit-presentation output-meteors" aria-pressed={meteorShower} onClick={toggleMeteorShower}>
           Meteor shower <kbd>G</kbd>
         </button>

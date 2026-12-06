@@ -9,6 +9,7 @@ import {
   blushDisplay,
   dustVertex,
   dustFragment,
+  BLUSH_DUST_COLOR,
 } from "./fluid-shaders.js";
 
 export const BLUSH_DEFAULTS = {
@@ -166,7 +167,7 @@ class FluidField {
         uVelocity: { value: null },
         uDustDrift: this.uniforms.uDustDrift,
         uAmount: { value: BLUSH_DEFAULTS.fluidDust },
-        uColor: { value: new THREE.Color("#fff3f8") },
+        uColor: { value: new THREE.Color(BLUSH_DUST_COLOR) },
       },
       transparent: true,
       depthTest: false,

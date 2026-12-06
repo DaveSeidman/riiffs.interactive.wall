@@ -901,6 +901,7 @@ export default function Starfield({
         {!wallRender && <BlushFruit engine={engine} />}
         {(!wallRender || wallRender.wideLayout) && <ModeProducts engine={engine} mode="blush" plate={wallRender}/>}
         {!wallRender && <QuietBrandingOverlay engine={engine} mode="blush"/>}
+        {!wallRender && mode === 'blush' && meteorShower && <MeteorShower engine={engine} mode="blush" preview={meteorPreview} />}
       </group>}
       {(mode==='pulse'||overlap) && <group ref={pulseRoot} name="PulseScene">
         {wallRender ? <>
@@ -912,7 +913,7 @@ export default function Starfield({
         {(!wallRender || wallRender.pulseSweep) && <Eclipse engine={engine} plate={wallRender} astronautBounds={astronautBounds} planets={planets}/>}
         {!wallRender && <Astronaut engine={engine} screenBounds={astronautBounds} planets={planets}/>}
         {!wallRender && <QuietBrandingOverlay engine={engine} mode="pulse"/>}
-        {!wallRender && mode === 'pulse' && meteorShower && <MeteorShower engine={engine} preview={meteorPreview} />}
+        {!wallRender && mode === 'pulse' && meteorShower && <MeteorShower engine={engine} mode="pulse" preview={meteorPreview} />}
       </group>}
       <Skeletons engine={engine} visible={settings.skeletons} />
       <Post wallRender={wallRender} pulseRoot={pulseRoot} blushRoot={blushRoot} setOverlap={setOverlap} bloom={settings.bloom} mode={mode} onReady={onReady} onModeChange={onModeChange} modeRequest={modeRequest} />

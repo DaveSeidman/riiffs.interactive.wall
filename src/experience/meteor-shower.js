@@ -56,6 +56,16 @@ export function meteorOrbitOffset(phase, entry, age, seed, wallHeight, out) {
   return out;
 }
 
+export function meteorLaunchPoint(origin, velocity, target, arrival, progress, duration, out) {
+  const t = clamp(progress, 0, 1), t2 = t * t, t3 = t2 * t;
+  const start = 2 * t3 - 3 * t2 + 1, end = 1 - start;
+  const departure = (t3 - 2 * t2 + t) * duration, approach = (t3 - t2) * duration;
+  out.x = origin.x * start + velocity.x * departure + target.x * end + arrival.x * approach;
+  out.y = origin.y * start + velocity.y * departure + target.y * end + arrival.y * approach;
+  out.z = origin.z * start + target.z * end;
+  return out;
+}
+
 export function meteorDemoPose(id, x, wall, waveTime) {
   return makePerson(id, x, .62, waveTime ?? 0, wall, waveTime === undefined ? "hands-up" : "hands-wave");
 }
@@ -72,7 +82,8 @@ export class MeteorGesture {
       return this.pair = null;
     }
     if (stamp === this.stamp) return this.pair;
-    if (this.stamp === null || stamp < this.stamp || stamp - this.stamp > MAX_POSE_GAP) this.held.clear();
+    const dt = this.stamp === null ? 0 : stamp - this.stamp;
+    if (dt <= 0 || dt > MAX_POSE_GAP) this.held.clear();
     this.stamp = stamp;
     const { project, minVisibility } = effectProjection(wall, framing, .45);
     const next = new Map();
@@ -87,8 +98,16 @@ export class MeteorGesture {
       const margin = wall.height * .03;
       if (wristL.y < shoulderL.y + margin || wristR.y < shoulderR.y + margin) continue;
       const previous = this.held.get(person.id);
+      const wrists = [wristL, wristR].map((wrist, i) => {
+        const last = previous?.wrists[i];
+        if (!last) return { ...wrist, vx: 0, vy: 0 };
+        const dx = wrist.x - last.x, dy = wrist.y - last.y;
+        const inverseTime = Math.min(1 / dt, wall.height * .8 / Math.max(.0001, Math.hypot(dx, dy)));
+        const response = 1 - Math.exp(-dt * 12);
+        return { ...wrist, vx: mix(last.vx, dx * inverseTime, response), vy: mix(last.vy, dy * inverseTime, response) };
+      });
       next.set(person.id, {
-        id: person.id, bodyX, wrists: [wristL, wristR], since: previous?.since ?? stamp,
+        id: person.id, bodyX, wrists, since: previous?.since ?? stamp,
       });
     }
     this.held = next;
@@ -105,7 +124,7 @@ export class MeteorGesture {
       // Keep the same wrist through a crossover so the launch does not jump.
       const hand = previous?.id === person.id ? previous.hand
         : Number((person.wrists[1].x - person.wrists[0].x) * (partner.bodyX - person.bodyX) > 0);
-      return { id: person.id, wrist: person.wrists[hand], hand };
+      return { id: person.id, wrist: person.wrists[hand], wrists: person.wrists, hand };
     };
     return this.pair = {
       left: facing(left, right, this.pair?.left),
