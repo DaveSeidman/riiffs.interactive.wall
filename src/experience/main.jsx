@@ -243,26 +243,59 @@ function BlushControls({ settings, change, reset, children }) {
 
 function FloorPlan({ engine, onChange }) {
   const ref = useRef();
-  const [drag, setDrag] = useState(null);
+  const drag = useRef(null);
+  const markers = useRef(new Map());
   const sim = engine.sim;
+  useEffect(() => {
+    let frame;
+    const draw = () => {
+      if (engine.source === "simulation") {
+        for (let i = 0; i < sim.count; i++) {
+          const body = sim.positions[i], marker = markers.current.get(body.id);
+          if (!marker) continue;
+          marker.style.left = `${50 + ((body.floorX ?? body.x) / engine.wall.width) * 100}%`;
+          marker.style.top = `${27 + (Math.min(body.floorDistance ?? body.distance, 3.5) / 3.5) * 100}px`;
+        }
+      }
+      frame = requestAnimationFrame(draw);
+    };
+    frame = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(frame);
+  }, [engine, sim]);
   const pointAt = (event) => {
     const rect = ref.current.getBoundingClientRect();
-    const limit = engine.wall.width / 2 - 0.1;
     return {
-      x: Math.max(-limit, Math.min(limit, ((event.clientX - rect.left) / rect.width - .5) * engine.wall.width)),
-      distance: Math.max(.05, Math.min(3.5, (event.clientY - rect.top - 27) / 100 * 3.5)),
+      x: ((event.clientX - rect.left) / rect.width - .5) * engine.wall.width,
+      distance: (event.clientY - rect.top - 27) / 100 * 3.5,
     };
   };
+  const bounds = ({ x, distance }) => {
+    const limit = engine.wall.width / 2 - .10;
+    return { x: Math.max(-limit, Math.min(limit, x)), distance: Math.max(.05, Math.min(3.5, distance)) };
+  };
   const update = (event) => {
-    if (drag === null || engine.source !== "simulation") return;
-    const body = sim.positions.find(p => p.id === drag);
-    Object.assign(body, pointAt(event), { placed: true });
+    const grab = drag.current;
+    if (!grab || grab.pointerId !== event.pointerId || engine.source !== "simulation") return;
+    if (!grab.moved && Math.hypot(event.clientX - grab.startX, event.clientY - grab.startY) < 3) return;
+    grab.moved = true;
+    const point = pointAt(event);
+    Object.assign(grab.body, bounds({ x: point.x + grab.offsetX, distance: point.distance + grab.offsetDistance }));
+  };
+  const release = (event) => {
+    const grab = drag.current;
+    if (!grab || grab.pointerId !== event.pointerId) return;
+    drag.current = null;
+    if (!grab.moved && engine.source === "simulation" && event.type === "pointerup" && !grab.wasMoving) {
+      engine.setSimulationBodyMoving(grab.body, true);
+    }
     onChange();
   };
   const addBody = (event) => {
     if (engine.source !== "simulation" || sim.count >= sim.positions.length) return;
     const body = sim.positions[sim.count++];
-    Object.assign(body, pointAt(event), { placed: true });
+    const point = bounds(pointAt(event));
+    Object.assign(body, point, { placed: true, floorX: point.x, floorDistance: point.distance,
+      floorXVelocity: 0, floorDistanceVelocity: 0 });
     sim.selected = body.id;
     onChange();
   };
@@ -277,7 +310,7 @@ function FloorPlan({ engine, onChange }) {
     delete sim.raised[id];
     delete sim.handsUp[id];
     if (sim.selected === id) sim.selected = sim.count ? sim.positions[0].id : null;
-    setDrag(null);
+    drag.current = null;
     onChange();
   };
   return (
@@ -286,8 +319,9 @@ function FloorPlan({ engine, onChange }) {
       ref={ref}
       onDoubleClick={addBody}
       onPointerMove={update}
-      onPointerUp={() => setDrag(null)}
-      onPointerCancel={() => setDrag(null)}
+      onPointerUp={release}
+      onPointerCancel={release}
+      onLostPointerCapture={release}
     >
       <div className="wall-line">
         <span>PROJECTION WALL</span>
@@ -317,6 +351,10 @@ function FloorPlan({ engine, onChange }) {
           <button
             onDoubleClick={event => removeBody(event, person.id)}
             key={person.id}
+            ref={element => {
+              if (element) markers.current.set(person.id, element);
+              else markers.current.delete(person.id);
+            }}
             aria-label={`Move body ${person.id}${simulated && sim.handsUp[person.id] ? sim.handsUp[person.id] === "wave" ? ", waving" : ", hands up" : ""}`}
             className={`body-marker ${sim.selected === person.id ? "selected" : ""}${simulated && sim.handsUp[person.id] ? " hands-up" : ""}`}
             style={{
@@ -325,17 +363,15 @@ function FloorPlan({ engine, onChange }) {
               "--body-color": i % 2 ? "#e8799e" : "#8298ff",
             }}
             onPointerDown={(e) => {
-              if (engine.source !== "simulation") return;
-              engine.sim.selected = person.id;
               const body = sim.positions.find(item => item.id === person.id);
-              if (!body?.placed) {
-                if (body) Object.assign(body, { placed: true, floorX: body.x, floorDistance: body.distance });
-                sim.motion = "manual";
-              } else {
-                body.placed = false;
-                sim.motion = "wander";
-              }
-              setDrag(person.id);
+              if (engine.source !== "simulation" || !body || e.button !== 0 || drag.current) return;
+              sim.selected = person.id;
+              const point = pointAt(e);
+              drag.current = { body, pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, moved: false,
+                wasMoving: sim.motion === "wander" && !body.placed,
+                offsetX: (body.floorX ?? body.x) - point.x,
+                offsetDistance: (body.floorDistance ?? body.distance) - point.distance };
+              engine.setSimulationBodyMoving(body, false);
               e.currentTarget.setPointerCapture(e.pointerId);
               onChange();
             }}
@@ -361,7 +397,7 @@ function App() {
   const engine = useMemo(() => {
     const experience = new ExperienceEngine();
     experience.wall.width = experience.wall.height * WALL_OUTPUT_ASPECT;
-    if (initialSource === "simulation" && inputParams.get("mode") !== "blush" && inputParams.get("meteors") !== "0") {
+    if (initialSource === "simulation" && inputParams.get("meteors") !== "0") {
       for (const body of experience.sim.positions.slice(0, experience.sim.count)) {
         experience.sim.handsUp[body.id] = "wave";
       }
@@ -557,6 +593,14 @@ function App() {
   }, [meteorShower, source]);
   useEffect(() => {
     const key = (e) => {
+      const control = document.activeElement;
+      if (e.key.toLowerCase() === "m" && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey &&
+        control?.tagName !== "TEXTAREA" && !control?.isContentEditable &&
+        (control?.tagName !== "INPUT" || ["range", "checkbox", "radio", "button"].includes(control.type))) {
+        e.preventDefault();
+        switchMode();
+        return;
+      }
       if (
         ["INPUT", "SELECT", "TEXTAREA"].includes(
           document.activeElement?.tagName,
@@ -570,8 +614,6 @@ function App() {
       }
       if (e.key.toLowerCase() === "s" && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey)
         toggleSkeletons();
-      if (e.key.toLowerCase() === "m" && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey)
-        switchMode();
       if (!e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) {
         if (e.key.toLowerCase() === "g") toggleMeteorShower();
         if (e.key.toLowerCase() === "t") toggleMeteorPreview();
@@ -688,9 +730,10 @@ function App() {
           <section className="preview-panel" aria-label="Stage preview">
             <div className="panel-toolbar">
               <div>
-              <div className="experience-modes" role="status">
+              <button type="button" className="experience-modes" onClick={switchMode}
+                aria-label={`Switch to ${mode === "pulse" ? "Blush" : "Pulse"} (M)`}>
                 {mode === "pulse" ? "Pulse" : "Blush"} <kbd>M</kbd>
-              </div>
+              </button>
                 <span className="toolbar-dim">
                   / {mode === "blush" ? "Fluid" : currentScene.name}
                 </span>
@@ -1157,8 +1200,7 @@ function App() {
                     disabled={source !== "simulation"}
                     value={engine.sim.motion}
                     onChange={(e) => {
-                      engine.sim.motion = e.target.value;
-                      engine.sim.positions.forEach(body => { body.placed = false; });
+                      engine.setSimulationMotion(e.target.value);
                       refresh();
                     }}
                   >
@@ -1197,8 +1239,8 @@ function App() {
                   onChange={(v) => {
                     const body = engine.sim.positions.find(p=>p.id===engine.sim.selected);
                     if (!body) return;
+                    engine.setSimulationBodyMoving(body, false);
                     body.distance = v;
-                    engine.sim.motion = "manual";
                     refresh();
                   }}
                 />
@@ -1285,9 +1327,9 @@ function App() {
         </button>
       )}
       {presentation && (
-        <div className="exit-presentation output-mode">
+        <button type="button" className="exit-presentation output-mode" onClick={switchMode}>
           Press <kbd>M</kbd> for {mode === "pulse" ? "Blush" : "Pulse"}
-        </div>
+        </button>
       )}
       {presentation && (
         <button className="exit-presentation output-meteors" aria-pressed={meteorShower} onClick={toggleMeteorShower}>

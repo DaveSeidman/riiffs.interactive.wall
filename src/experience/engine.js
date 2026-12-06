@@ -1,4 +1,4 @@
-import { integrateSmoothMotion } from "./smooth-motion.js";
+import { integrateSmoothMotion, smoothMotion } from "./smooth-motion.js";
 import { cleanPeople, DEFAULT_WALL, makePerson, MAX_TRACKED_PEOPLE } from "./body.js";
 import { InteractionSystem } from "./interactions.js";
 import { SkeletonFlow } from "./fluid-motion.js";
@@ -186,6 +186,23 @@ export class ExperienceEngine {
     this.recording = null;
     return clip;
   }
+  setSimulationBodyMoving(body, moving) {
+    body.x = body.floorX ?? body.x;
+    body.distance = body.floorDistance ?? body.distance;
+    body.placed = !moving;
+    body.wanderSince = this.time;
+    if (moving && this.sim.motion !== "wander") {
+      this.sim.motion = "wander";
+      for (const other of this.sim.positions) {
+        if (other !== body) this.setSimulationBodyMoving(other, false);
+      }
+    }
+  }
+  setSimulationMotion(motion) {
+    if (motion === this.sim.motion) return;
+    this.sim.motion = motion;
+    for (const body of this.sim.positions) this.setSimulationBodyMoving(body, motion === "wander");
+  }
   step(dt, now = performance.now(), astronautBounds = null) {
     this.frames++;
     this.fpsTime += dt;
@@ -209,19 +226,22 @@ export class ExperienceEngine {
       this.people = Array.from({ length: this.sim.count }, (_, i) => {
         const p = this.sim.positions[i];
         const wandering = this.sim.motion === "wander" && !p.placed;
-        const x =
-          p.x + (wandering ? Math.sin(this.time * 0.25 + (p.id-1) * 2) * 0.55 : 0);
-        const distance = Math.max(
-          0.05,
-          p.distance +
-            (wandering ? Math.sin(this.time * 0.48 + (p.id-1) * 2.4) * 0.48 : 0),
-        );
-        p.floorX = x;
-        p.floorDistance = distance;
+        const start = p.wanderSince === undefined ? 1 : Math.min(1, Math.max(0, (this.time - p.wanderSince) / 1.25));
+        const drift = wandering ? start * start * (3 - 2 * start) : 0;
+        const x = p.x + Math.sin(this.time * .25 + (p.id - 1) * 2) * .55 * drift;
+        const distance = p.distance + Math.sin(this.time * .48 + (p.id - 1) * 2.4) * .48 * drift;
+        const limit = this.wall.width / 2 - .10;
+        const targetX = Math.max(-limit, Math.min(limit, x));
+        const targetDistance = Math.max(.05, Math.min(3.5, distance));
+        p.floorX ??= targetX;
+        p.floorDistance ??= targetDistance;
+        const step = this.paused && !p.placed ? 0 : Math.min(dt, .05);
+        smoothMotion(p, "floorX", targetX, step, p.placed ? 22 : 6);
+        smoothMotion(p, "floorDistance", targetDistance, step, p.placed ? 22 : 6);
         return makePerson(
           p.id,
-          x,
-          distance,
+          p.floorX,
+          p.floorDistance,
           this.time,
           this.wall,
           this.sim.handsUp[p.id] === "wave" ? "hands-wave"

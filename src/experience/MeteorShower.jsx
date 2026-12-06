@@ -68,7 +68,8 @@ const particleFragment = `
     if (r > 1. || vLight < .001) discard;
     #ifdef BLUSH_METEORS
       vec3 pink = mix(uDustRose, uDustPink, vHue);
-      gl_FragColor = vec4(pink, blushDustAlpha(r) * min(vLight * .52, .94));
+      pink = mix(pink, uDustPink, exp(-r*r*16.) * .46);
+      gl_FragColor = vec4(pink, blushDustAlpha(r) * min(vLight * .84, .95));
     #else
     float core = exp(-r*r*24.);
     float halo = exp(-r*r*5.)*.20;
@@ -110,8 +111,8 @@ export default function MeteorShower({ engine, preview, mode }) {
   const geometry = useMemo(particleGeometry, []);
   const uniforms = useMemo(() => ({
     uEchoPhase: { value: 0 },
-    uDustRose: { value: new THREE.Color('#ff669d') },
-    uDustPink: { value: new THREE.Color('#ffb0cb') },
+    uDustRose: { value: new THREE.Color('#ff347c') },
+    uDustPink: { value: new THREE.Color('#ffb1d2') },
   }), []);
   const defines = useMemo(() => blush ? { BLUSH_METEORS: 1 } : {}, [blush]);
   const figureBuffer = useMemo(() => [new Float32Array(BONES.length * 4 * 3), 3], []);
@@ -301,7 +302,7 @@ export default function MeteorShower({ engine, preview, mode }) {
       position.setXYZ(i, state.point.x, state.point.y, state.point.z);
       const sparkle = .86 + .14 * Math.sin(particle.age * 3 + particle.phase);
       aLight.setX(i, 1.8 * state.alpha * visibility * sparkle * (.75 + front * .25));
-      aRadius.setX(i, size * (7.5 + 12 * aStyle.getW(i) ** 3) * (.85 + front * .15) * (blush ? .69 : 1));
+      aRadius.setX(i, size * (7.5 + 12 * aStyle.getW(i) ** 3) * (.85 + front * .15) * (blush ? .9 : 1));
       if (particle.swirlAge >= SWIRL_SECONDS) {
         particle.distance = 0;
         particle.age = -.46 - seed * .6;

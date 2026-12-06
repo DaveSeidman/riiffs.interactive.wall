@@ -122,6 +122,35 @@ test("live input drops stale people and pausing freezes the current pose", () =>
   engine.step(0.016, 1016);
   assert.equal(engine.people.length, 0);
 });
+test("simulated bodies pick up, stop, and resume from the position shown on the floor", () => {
+  const engine = new ExperienceEngine();
+  const [body, other] = engine.sim.positions;
+  const step = () => engine.step(1 / 60);
+  for (let frame = 0; frame < 90; frame++) step();
+  const before = [body.floorX, body.floorDistance];
+  engine.setSimulationBodyMoving(body, false);
+  assert.deepEqual([body.x, body.distance], before);
+  assert.equal(other.placed, undefined);
+  step();
+  assert.ok(Math.hypot(body.floorX - before[0], body.floorDistance - before[1]) < .015);
+  body.x += .7;
+  const goal = body.x, grabbed = body.floorX;
+  step();
+  assert.ok(body.floorX > grabbed && body.floorX - grabbed < .08);
+  for (let frame = 0; frame < 45; frame++) step();
+  assert.ok(Math.abs(body.floorX - goal) < .001);
+  engine.setSimulationBodyMoving(body, true);
+  step();
+  assert.ok(Math.abs(body.floorX - goal) < .004);
+  for (let frame = 0; frame < 90; frame++) step();
+  const moving = body.floorX;
+  engine.setSimulationMotion("manual");
+  step();
+  assert.ok(Math.abs(body.floorX - moving) < .015);
+  engine.setSimulationMotion("wander");
+  step();
+  assert.ok(Math.abs(body.floorX - moving) < .02);
+});
 test("pose capture stores independent snapshots instead of mutable joint references", () => {
   const engine = new ExperienceEngine();
   engine.beginRecording();
