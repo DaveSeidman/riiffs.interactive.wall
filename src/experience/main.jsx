@@ -274,6 +274,7 @@ function FloorPlan({ engine, onChange }) {
     sim.positions.push(removed);
     sim.count--;
     delete sim.raised[id];
+    delete sim.handsUp[id];
     if (sim.selected === id) sim.selected = sim.count ? sim.positions[0].id : null;
     setDrag(null);
     onChange();
@@ -315,8 +316,8 @@ function FloorPlan({ engine, onChange }) {
           <button
             onDoubleClick={event => removeBody(event, person.id)}
             key={person.id}
-            aria-label={`Move body ${person.id}`}
-            className={`body-marker ${engine.sim.selected === person.id ? "selected" : ""}`}
+            aria-label={`Move body ${person.id}${simulated && sim.handsUp[person.id] ? ", hands up" : ""}`}
+            className={`body-marker ${sim.selected === person.id ? "selected" : ""}${simulated && sim.handsUp[person.id] ? " hands-up" : ""}`}
             style={{
               left: `${50 + (p.x / engine.wall.width) * 100}%`,
               top: `${27 + (Math.min(p.distance, 3.5) / 3.5) * 100}px`,
@@ -883,6 +884,20 @@ function App() {
               <span>{source === "simulation" ? "Drag to move · Double-click an empty spot to add or a dot to remove" : "Tracked bodies"}</span>
               <span>{people.length} / 6</span>
             </div>
+            {source === "simulation" && engine.sim.selected !== null && (
+              <button
+                type="button"
+                className={`capture-button floor-hands ${engine.sim.handsUp[engine.sim.selected] ? "offering" : ""}`}
+                onClick={() => {
+                  const { selected, handsUp } = engine.sim;
+                  handsUp[selected] = !handsUp[selected];
+                  refresh();
+                }}
+              >
+                {engine.sim.handsUp[engine.sim.selected] ? "Lower both hands" : "Raise both hands"}
+                {" · Body "}{String(engine.sim.selected).padStart(2, "0")}
+              </button>
+            )}
           </div>
           <div className="wall-section">
             <button
@@ -1107,6 +1122,9 @@ function App() {
                   max={engine.sim.positions.length}
                   step={1}
                   onChange={(v) => {
+                    for (const { id } of engine.sim.positions.slice(v, engine.sim.count)) {
+                      delete engine.sim.handsUp[id];
+                    }
                     engine.sim.count = v;
                     if (!engine.sim.positions.slice(0,v).some(p=>p.id===engine.sim.selected)) engine.sim.selected = v ? engine.sim.positions[0].id : null;
                     refresh();

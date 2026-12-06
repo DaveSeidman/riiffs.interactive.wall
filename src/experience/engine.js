@@ -105,6 +105,7 @@ export class ExperienceEngine {
       distance: 0.65,
       selected: 1,
       raised: {},
+      handsUp: {},
       positions: [
         { x: -1.6, distance: 0.65 },
         { x: 1.65, distance: 1.05 },
@@ -223,8 +224,8 @@ export class ExperienceEngine {
           distance,
           this.time,
           this.wall,
-          this.sim.raised[p.id]
-            ? "offer"
+          this.sim.handsUp[p.id] ? "hands-up"
+            : this.sim.raised[p.id] ? "offer"
             : this.sim.motion === "reach"
               ? "reach"
               : "walk",

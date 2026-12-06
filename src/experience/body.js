@@ -78,6 +78,12 @@ export function makePerson(id, x, distance, t, wall, gesture = "walk") {
     positions[14] = [0.34, -0.48, -0.08];
     positions[16] = [0.48, -0.81, -0.12];
   }
+  if (gesture === "hands-up") {
+    positions[13] = [-0.36 + sway, -0.76, 0];
+    positions[14] = [0.36 + sway, -0.76, 0];
+    positions[15] = [-0.40 + sway, -1.12, 0];
+    positions[16] = [0.40 + sway, -1.12, 0];
+  }
   const a = (wall.yaw * Math.PI) / 180;
   for (const [i, [px, py, pz]] of Object.entries(positions)) {
     const localX = x + px * stature,

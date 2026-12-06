@@ -16,12 +16,7 @@ const smoothMax = (a, b, width) => {
 };
 
 export function meteorDemoPose(id, x, wall) {
-  const person = makePerson(id, x, .62, 0, wall);
-  for (const [elbow, wrist, shoulder] of [[13, 15, 11], [14, 16, 12]]) {
-    person.joints[elbow].p3.y = person.joints[shoulder].p3.y - .23;
-    person.joints[wrist].p3.y = person.joints[shoulder].p3.y - .49;
-  }
-  return person;
+  return makePerson(id, x, .62, 0, wall, "hands-up");
 }
 
 export class MeteorGesture {
