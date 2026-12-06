@@ -105,9 +105,51 @@ const particleFragment = `
   }
 `;
 
+const glowVertex = `
+  attribute float aDistance;
+  varying float vDistance, vAcross;
+  void main() {
+    vDistance = aDistance;
+    vAcross = uv.y * 2. - 1.;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
+  }
+`;
+const glowFragment = `
+  uniform vec2 uReach;
+  uniform float uLength, uHeight, uAge, uOpacity;
+  uniform vec3 uTint;
+  varying float vDistance, vAcross;
+
+  float hash(vec2 p) {
+    return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453);
+  }
+  float noise(vec2 p) {
+    vec2 cell = floor(p), f = fract(p);
+    f = f*f*(3.-2.*f);
+    return mix(mix(hash(cell), hash(cell+vec2(1.,0.)), f.x),
+      mix(hash(cell+vec2(0.,1.)), hash(cell+vec2(1.,1.)), f.x), f.y);
+  }
+  void main() {
+    float edgeDistance = min(vDistance, uLength - vDistance);
+    float reach = max(uReach.x - vDistance, uReach.y - (uLength - vDistance));
+    float reveal = smoothstep(0., uHeight * .11, reach)
+      * smoothstep(0., uHeight * .17, edgeDistance);
+    if (reveal < .001) discard;
+    float along = vDistance / uHeight;
+    float flow = mix(-uAge, uAge, smoothstep(.42, .58, vDistance / max(.001, uLength)));
+    float bend = noise(vec2(along * 7. + flow * .81, uAge * .53)) - .5;
+    float across = vAcross - bend * .68;
+    vec2 detail = vec2(along * 12. + flow * 1.13, across * 3.1);
+    float grain = noise(detail) * .68 + noise(detail * 2.43 + 9.1) * .32;
+    float wisps = smoothstep(.22, .81, grain);
+    float softness = exp(-across * across * 3.4) * (1.-smoothstep(.63, 1., abs(vAcross)));
+    gl_FragColor = vec4(uTint, uOpacity * reveal * softness * (.20 + .80 * wisps));
+  }
+`;
+
 export default function MeteorShower({ engine, preview, mode }) {
   const blush = mode === 'blush';
-  const root = useRef(), stars = useRef(), figures = useRef();
+  const root = useRef(), stars = useRef(), figures = useRef(), glow = useRef();
   const state = useMemo(() => {
     const controlPoints = Array.from({ length: CONTROL_SEGMENTS + 1 }, () => new THREE.Vector3());
     return {
@@ -128,10 +170,21 @@ export default function MeteorShower({ engine, preview, mode }) {
       point: new THREE.Vector3(), scale: new THREE.Vector3(),
       arrivals: [new THREE.Vector2(), new THREE.Vector2()],
       launchDistances: new Float32Array(LAUNCH_SAMPLES + 1),
+      leading: new Float32Array(2), glowReach: [{ distance: 0 }, { distance: 0 }],
       demoTime: 0, preview: false, echoClock: 0,
     };
   }, []);
   const geometry = useMemo(particleGeometry, []);
+  const glowGeometry = useMemo(() => {
+    const strip = new THREE.PlaneGeometry(2, 2, SEGMENTS, 1);
+    strip.setAttribute('aDistance', new THREE.BufferAttribute(new Float32Array((SEGMENTS + 1) * 2), 1));
+    return strip;
+  }, []);
+  const glowUniforms = useMemo(() => ({
+    uReach: { value: new THREE.Vector2() }, uLength: { value: 0 },
+    uHeight: { value: 1 }, uAge: { value: 0 }, uOpacity: { value: 0 },
+    uTint: { value: new THREE.Color(blush ? '#ff9ac2' : '#b277ff') },
+  }), [blush]);
   const uniforms = useMemo(() => ({
     uEchoPhase: { value: 0 },
     uDustRose: { value: new THREE.Color('#ff347c') },
@@ -139,7 +192,10 @@ export default function MeteorShower({ engine, preview, mode }) {
   }), []);
   const defines = useMemo(() => blush ? { BLUSH_METEORS: 1 } : {}, [blush]);
   const figureBuffer = useMemo(() => [new Float32Array(BONES.length * 4 * 3), 3], []);
-  useEffect(() => () => geometry.dispose(), [geometry]);
+  useEffect(() => () => {
+    geometry.dispose();
+    glowGeometry.dispose();
+  }, [geometry, glowGeometry]);
   useFrame((_, dt) => {
     const { wall, source } = engine;
     const step = engine.paused ? 0 : Math.min(dt, .05);
@@ -168,7 +224,7 @@ export default function MeteorShower({ engine, preview, mode }) {
     state.pair = pair ?? state.pair;
     const drawing = !!pair || (!!state.pair && state.alpha > .002);
     root.current.visible = preview || drawing;
-    stars.current.visible = drawing;
+    stars.current.visible = glow.current.visible = drawing;
     root.current.userData.active = !!pair;
     if (!drawing) {
       state.pair = null;
@@ -223,6 +279,10 @@ export default function MeteorShower({ engine, preview, mode }) {
       });
       aLight.array.fill(0, PARTICLE_COUNT);
       state.echoClock = 0;
+      for (const reach of state.glowReach) {
+        reach.distance = 0;
+        reach.distanceVelocity = 0;
+      }
       state.pathReady = true;
     }
     state.echoClock += step;
@@ -240,6 +300,7 @@ export default function MeteorShower({ engine, preview, mode }) {
     const speed = wall.height * METEOR_STREAM_SPEED;
     const launchPoints = [state.samples[0], state.samples[SEGMENTS]];
     const peopleAtLaunch = [state.pair.left, state.pair.right];
+    state.leading.fill(0);
     for (let side = 0; side < 2; side++) {
       const join = launchPoints[side], next = state.samples[side === 0 ? 1 : SEGMENTS - 1];
       state.arrivals[side].set(next.x - join.x, next.y - join.y).setLength(speed);
@@ -272,6 +333,7 @@ export default function MeteorShower({ engine, preview, mode }) {
         front = 0;
       } else {
         const traveled = Math.min(particle.distance, end);
+        state.leading[side] = Math.max(state.leading[side], traveled);
         const distance = side === 0 ? traveled : length - traveled;
         visibility = THREE.MathUtils.smoothstep(reaches[side] - traveled, 0, feather)
           * THREE.MathUtils.smoothstep(end - traveled, 0, feather);
@@ -306,6 +368,29 @@ export default function MeteorShower({ engine, preview, mode }) {
       }
     }
     position.needsUpdate = aLight.needsUpdate = aRadius.needsUpdate = true;
+    for (let side = 0; side < 2; side++) {
+      smoothMotion(state.glowReach[side], 'distance', Math.min(reaches[side], state.leading[side]), step, 5.5);
+    }
+    const u = glow.current.material.uniforms;
+    u.uLength.value = length;
+    u.uHeight.value = wall.height;
+    u.uAge.value = state.time;
+    u.uOpacity.value = state.alpha * (blush ? .13 : .19);
+    u.uReach.value.set(state.glowReach[0].distance, state.glowReach[1].distance);
+    const strip = glowGeometry.getAttribute('position'), distances = glowGeometry.getAttribute('aDistance');
+    for (let i = 0; i <= SEGMENTS; i++) {
+      const point = state.samples[i];
+      const before = state.samples[Math.max(0, i - 2)], after = state.samples[Math.min(SEGMENTS, i + 2)];
+      const dx = after.x - before.x, dy = after.y - before.y;
+      const width = wall.height * .12 / Math.max(.0001, Math.hypot(dx, dy));
+      const z = point.z - .035;
+      const scale = depthScale(z);
+      strip.setXYZ(i, (point.x - dy * width) * scale, (point.y + dx * width) * scale, z);
+      strip.setXYZ(i + SEGMENTS + 1, (point.x + dy * width) * scale, (point.y - dx * width) * scale, z);
+      distances.setX(i, state.distance[i]);
+      distances.setX(i + SEGMENTS + 1, state.distance[i]);
+    }
+    strip.needsUpdate = distances.needsUpdate = true;
   });
   return <group ref={root} name="MeteorShowerPreview" visible={false}>
     {preview && <lineSegments ref={figures} name="MeteorDemoPoses" frustumCulled={false} renderOrder={10}>
@@ -314,6 +399,11 @@ export default function MeteorShower({ engine, preview, mode }) {
       </bufferGeometry>
       <lineBasicMaterial color="#b8d7ff" transparent opacity={.48} depthWrite={false} depthTest={false} toneMapped={false} />
     </lineSegments>}
+    <mesh ref={glow} name="MeteorGlow" geometry={glowGeometry} frustumCulled={false} renderOrder={8}>
+      <shaderMaterial vertexShader={glowVertex} fragmentShader={glowFragment} uniforms={glowUniforms}
+        blending={THREE.AdditiveBlending} side={THREE.DoubleSide} forceSinglePass
+        transparent depthWrite={false} toneMapped={false} />
+    </mesh>
     <points ref={stars} name="MeteorStars" geometry={geometry} frustumCulled={false} renderOrder={9}>
       <shaderMaterial vertexShader={particleVertex} fragmentShader={particleFragment} uniforms={uniforms} defines={defines} transparent
         blending={blush ? THREE.NormalBlending : THREE.AdditiveBlending} depthWrite={false} toneMapped={false} />
