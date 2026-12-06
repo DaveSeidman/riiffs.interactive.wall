@@ -360,6 +360,11 @@ function App() {
   const engine = useMemo(() => {
     const experience = new ExperienceEngine();
     experience.wall.width = experience.wall.height * WALL_OUTPUT_ASPECT;
+    if (initialSource === "simulation" && inputParams.get("mode") !== "blush" && inputParams.get("meteors") !== "0") {
+      for (const body of experience.sim.positions.slice(0, experience.sim.count)) {
+        experience.sim.handsUp[body.id] = "wave";
+      }
+    }
     return experience;
   }, []);
   const [mode, setMode] = useState(() =>

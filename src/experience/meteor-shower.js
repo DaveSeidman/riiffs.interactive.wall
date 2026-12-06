@@ -40,8 +40,8 @@ export function advanceMeteorPoint(point, velocity, target, dt, wallHeight) {
   point.z += (vz / depthWeight + velocity.z) * .5 * dt;
 }
 
-export function meteorDemoPose(id, x, wall) {
-  return makePerson(id, x, .62, 0, wall, "hands-up");
+export function meteorDemoPose(id, x, wall, waveTime) {
+  return makePerson(id, x, .62, waveTime ?? 0, wall, waveTime === undefined ? "hands-up" : "hands-wave");
 }
 
 export class MeteorGesture {
