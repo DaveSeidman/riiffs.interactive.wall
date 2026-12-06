@@ -2,7 +2,6 @@ import { effectProjection } from './effect-projection.js';
 import { makePerson } from './body.js';
 
 export const METEOR_HOLD_SECONDS = 1.5;
-const SIDE = .17;
 const MAX_POSE_GAP = .35;
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
 const mix = (a, b, amount) => a + (b - a) * amount;
@@ -43,25 +42,33 @@ export class MeteorGesture {
       if (joints.some(point => !point || !Number.isFinite(point.x) || !Number.isFinite(point.y))) continue;
       const [shoulderL, shoulderR, wristL, wristR] = joints;
       const bodyX = (shoulderL.x + shoulderR.x) / 2;
-      if (Math.abs(bodyX) < wall.width * SIDE || Math.abs(bodyX) > wall.width * .56) continue;
       const margin = wall.height * .03;
       if (wristL.y < shoulderL.y + margin || wristR.y < shoulderR.y + margin) continue;
-      const side = Math.sign(bodyX);
       const previous = this.held.get(person.id);
-      const wrist = wristL.x * side < wristR.x * side ? wristL : wristR;
       next.set(person.id, {
-        id: person.id, side, wrist, since: previous?.side === side ? previous.since : stamp,
+        id: person.id, bodyX, wrists: [wristL, wristR], since: previous?.since ?? stamp,
       });
     }
     this.held = next;
-    const eligible = side => [...next.values()]
-      .filter(entry => entry.side === side && stamp - entry.since >= METEOR_HOLD_SECONDS - 1e-8);
-    const pick = (side, previousId) => {
-      const options = eligible(side);
-      return options.find(entry => entry.id === previousId) ?? options.sort((a, b) => a.since - b.since || a.id - b.id)[0];
+    const eligible = [...next.values()]
+      .filter(entry => stamp - entry.since >= METEOR_HOLD_SECONDS - 1e-8)
+      .sort((a, b) => a.since - b.since || a.id - b.id);
+    if (eligible.length < 2) return this.pair = null;
+    const existingLeft = eligible.find(entry => entry.id === this.pair?.left.id);
+    const existingRight = eligible.find(entry => entry.id === this.pair?.right.id);
+    let left = existingLeft ?? eligible.find(entry => entry !== existingRight);
+    let right = existingRight ?? eligible.find(entry => entry !== left);
+    if (!existingLeft && !existingRight && left.bodyX > right.bodyX) [left, right] = [right, left];
+    const facing = (person, partner, previous) => {
+      // Keep the same wrist through a crossover so the launch does not jump.
+      const hand = previous?.id === person.id ? previous.hand
+        : Number((person.wrists[1].x - person.wrists[0].x) * (partner.bodyX - person.bodyX) > 0);
+      return { id: person.id, wrist: person.wrists[hand], hand };
     };
-    const left = pick(-1, this.pair?.left.id), right = pick(1, this.pair?.right.id);
-    return this.pair = left && right ? { left, right } : null;
+    return this.pair = {
+      left: facing(left, right, this.pair?.left),
+      right: facing(right, left, this.pair?.right),
+    };
   }
 }
 
@@ -87,15 +94,19 @@ export function meteorPath(left, right, wall, planets, time, points) {
     const breathing = Math.sin(2 * Math.PI * t) ** 2;
     return arch(t) + breathing * height * .074 * Math.sin(6 * Math.PI * t - time * .82);
   };
-  const startX = Math.min(left.x, -wall.width * .06), endX = Math.max(right.x, wall.width * .06);
+  const startX = left.x, endX = right.x;
   const span = endX - startX;
+  const close = 1 - smooth(Math.abs(span) / (height * .65));
+  const twistWidth = height * (.045 + .24 * close);
+  const minX = Math.min(startX, endX), maxX = Math.max(startX, endX);
+  const halfWidth = wall.width * .49;
   const padding = height * .065;
   const route = [];
   let loop = null;
   for (const [index, planet] of planets.entries()) {
     const { x, y, hw, hh, z, depthRadius } = planet;
-    const t = (x - startX) / span;
-    if (t < -.09 || t > 1.09) continue;
+    if (x < minX - twistWidth - hw || x > maxX + twistWidth + hw) continue;
+    const t = Math.abs(span) > .001 ? (x - startX) / span : .5;
     const baseline = arch(clamp(t, 0, 1));
     if (Math.abs(baseline - y) > hh + height * .25) continue;
     const above = y + hh + padding < top;
@@ -107,14 +118,18 @@ export function meteorPath(left, right, wall, planets, time, points) {
     const phase = time % 12 - index * 5;
     const timing = smooth((phase - 2) / .8) * smooth((5.5 - phase) / .9);
     const overlap = 1 - smooth((Math.abs(lifted(clamp(t, 0, 1)) - y) - hh * .58) / (hh * .42));
-    const room = smooth((Math.min(x - startX, endX - x) - hw * 2) / hw);
+    const room = smooth((Math.min(x - minX, maxX - x) - hw * 2) / hw);
     const weight = timing * overlap * room;
     if (weight > 0) loop = { ...planet, weight };
   }
   for (let i = 0; i < points.length; i++) {
     const t = i / (points.length - 1);
-    let x = mix(startX, endX, t);
-    let y = lifted(t), z = 2.15 + .45 * Math.sin(4 * Math.PI * t - time * .7) * Math.sin(Math.PI * t);
+    const envelope = Math.sin(Math.PI * t) ** 2;
+    const twist = 4 * Math.PI * t - time * .76;
+    let x = clamp(mix(startX, endX, t) + twistWidth * Math.cos(twist) * envelope,
+      Math.min(-halfWidth, minX), Math.max(halfWidth, maxX));
+    let y = lifted(t) + height * .07 * close * Math.sin(twist) * envelope;
+    let z = 2.15 + (.55 + 1.15 * close) * Math.sin(twist) * envelope;
     let above = -Infinity, below = Infinity, behind = 0, farZ = z;
     const taper = smooth(Math.min(t, 1 - t) * 6);
     for (const obstacle of route) {

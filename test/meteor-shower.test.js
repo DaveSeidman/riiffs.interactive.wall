@@ -9,16 +9,23 @@ const updateThrough = (gesture, people, start, end) => {
   return gesture.pair;
 };
 
-test('the meteor guide waits for two opposite-side poses to hold both hands up for 1.5 seconds', () => {
-  const gesture = new MeteorGesture(), left = at(1, -2.5), right = at(2, 2.5);
-  const sameSide = at(3, -2);
-  assert.equal(updateThrough(gesture, [left, sameSide], 0, 34), null);
+test('two nearby poses on the same side can trigger after both hands stay up for 1.5 seconds', () => {
+  const gesture = new MeteorGesture(), left = at(1, -2.5), right = at(2, -2.25);
+  assert.equal(updateThrough(gesture, [left], 0, 34), null);
   assert.equal(updateThrough(gesture, [left, right], 35, 64), null);
   assert.equal(METEOR_HOLD_SECONDS, 1.5);
   const pair = gesture.update([right, left], wall, 65 / 20);
   assert.deepEqual([pair.left.id, pair.right.id], [1, 2]);
   right.joints[15].p3.y = right.joints[11].p3.y;
   assert.equal(gesture.update([left, right], wall, 66 / 20), null);
+});
+
+test('crossing the wall center or trading sides preserves an active pair and its launch hands', () => {
+  const gesture = new MeteorGesture();
+  const pair = updateThrough(gesture, [at(1, -.1), at(2, .1), at(3, 2)], 0, 30);
+  const crossed = gesture.update([at(3, -2), at(1, .2), at(2, -.2)], wall, 31 / 20);
+  assert.deepEqual([crossed.left.id, crossed.right.id], [pair.left.id, pair.right.id]);
+  assert.deepEqual([crossed.left.hand, crossed.right.hand], [pair.left.hand, pair.right.hand]);
 });
 
 test('reusing a frozen pose frame does not qualify it and gaps reset the hold', () => {
@@ -70,6 +77,16 @@ test('the arc leaves both actual wrist heights gently even near the bottom of th
   assert.ok(Math.abs(points[4].y - left.y) < .06);
   assert.ok(Math.abs(points.at(-5).y - right.y) < .06);
   assert.ok(points[48].y > wall.height * .30);
+});
+
+test('coincident wrists on one side form a visible twist without reaching across the wall', () => {
+  const wrist = { x: 2.8, y: .5 };
+  const points = Array.from({ length: 161 }, () => ({}));
+  meteorPath(wrist, wrist, wall, [], 1, points);
+  assert.deepEqual([points[0].x, points.at(-1).x], [wrist.x, wrist.x]);
+  assert.ok(points.every(point => point.x > 1.9 && Number.isFinite(point.z)));
+  assert.ok(Math.max(...points.map(point => point.x)) - Math.min(...points.map(point => point.x)) > .75);
+  assert.ok(Math.max(...points.map(point => point.z)) - Math.min(...points.map(point => point.z)) > 2);
 });
 
 test('launch height keeps even top-edge hands in the bottom third of the wall', () => {
