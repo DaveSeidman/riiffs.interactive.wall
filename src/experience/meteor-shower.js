@@ -69,11 +69,11 @@ export class MeteorGesture {
 // guide around foreground objects without skewing the curve toward the edges.
 export function meteorPath(left, right, wall, obstacles, time, points) {
   const height = wall.height, top = height * .438, bottom = -height * .43;
-  const leftY = clamp(left.y, bottom, top), rightY = clamp(right.y, bottom, top);
+  const leftY = left.y, rightY = right.y;
   const crest = clamp(Math.max(height * .32, (leftY + rightY) * .5 + height * .25), height * .32, top);
   const arch = t => {
     const side = t < .5 ? leftY : rightY;
-    return mix(side, crest, Math.sin(Math.PI * t));
+    return mix(side, crest, Math.sin(Math.PI * t) ** 2);
   };
   const lifted = t => {
     const breathing = Math.sin(2 * Math.PI * t) ** 2;
@@ -99,7 +99,7 @@ export function meteorPath(left, right, wall, obstacles, time, points) {
     const x = mix(startX, endX, t);
     let y = lifted(t), z = 2.15 + .45 * Math.sin(4 * Math.PI * t - time * .7) * Math.sin(Math.PI * t);
     let above = -Infinity, below = Infinity, behind = 0, farZ = z;
-    const taper = smooth(Math.min(t, 1 - t) * 15);
+    const taper = smooth(Math.min(t, 1 - t) * 6);
     for (const obstacle of route) {
       const dx = Math.abs(x - obstacle.x);
       if (dx >= obstacle.reach + obstacle.shoulder) continue;
@@ -124,7 +124,9 @@ export function meteorPath(left, right, wall, obstacles, time, points) {
     }
     const point = points[i];
     point.x = i === 0 ? left.x : i === points.length - 1 ? right.x : x;
-    point.y = i === 0 ? leftY : i === points.length - 1 ? rightY : clamp(y, bottom, top);
+    const baseline = arch(t);
+    point.y = i === 0 ? leftY : i === points.length - 1 ? rightY
+      : clamp(y, Math.min(bottom, baseline), Math.max(top, baseline));
     point.z = mix(z, farZ, behind);
   }
   return points;

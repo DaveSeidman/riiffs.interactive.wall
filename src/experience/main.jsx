@@ -316,7 +316,7 @@ function FloorPlan({ engine, onChange }) {
           <button
             onDoubleClick={event => removeBody(event, person.id)}
             key={person.id}
-            aria-label={`Move body ${person.id}${simulated && sim.handsUp[person.id] ? ", hands up" : ""}`}
+            aria-label={`Move body ${person.id}${simulated && sim.handsUp[person.id] ? sim.handsUp[person.id] === "wave" ? ", waving" : ", hands up" : ""}`}
             className={`body-marker ${sim.selected === person.id ? "selected" : ""}${simulated && sim.handsUp[person.id] ? " hands-up" : ""}`}
             style={{
               left: `${50 + (p.x / engine.wall.width) * 100}%`,
@@ -884,10 +884,10 @@ function App() {
               <span>{source === "simulation" ? "Drag to move · Double-click an empty spot to add or a dot to remove" : "Tracked bodies"}</span>
               <span>{people.length} / 6</span>
             </div>
-            {source === "simulation" && engine.sim.selected !== null && (
+            {source === "simulation" && engine.sim.selected !== null && <div className="floor-gestures">
               <button
                 type="button"
-                className={`capture-button floor-hands ${engine.sim.handsUp[engine.sim.selected] ? "offering" : ""}`}
+                className={`capture-button ${engine.sim.handsUp[engine.sim.selected] ? "offering" : ""}`}
                 onClick={() => {
                   const { selected, handsUp } = engine.sim;
                   handsUp[selected] = !handsUp[selected];
@@ -897,7 +897,19 @@ function App() {
                 {engine.sim.handsUp[engine.sim.selected] ? "Lower both hands" : "Raise both hands"}
                 {" · Body "}{String(engine.sim.selected).padStart(2, "0")}
               </button>
-            )}
+              <button
+                type="button"
+                className={`capture-button ${engine.sim.handsUp[engine.sim.selected] === "wave" ? "offering" : ""}`}
+                aria-pressed={engine.sim.handsUp[engine.sim.selected] === "wave"}
+                onClick={() => {
+                  const { selected, handsUp } = engine.sim;
+                  handsUp[selected] = handsUp[selected] === "wave" ? true : "wave";
+                  refresh();
+                }}
+              >
+                {engine.sim.handsUp[engine.sim.selected] === "wave" ? "Stop waving" : "Slow wave"}
+              </button>
+            </div>}
           </div>
           <div className="wall-section">
             <button

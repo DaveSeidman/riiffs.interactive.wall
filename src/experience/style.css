@@ -965,7 +965,10 @@ input[type="range"]::-webkit-slider-thumb {
   outline: 2px solid #f0aed4;
   outline-offset: 3px;
 }
-.floor-hands {
+.floor-gestures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
   margin-top: 9px;
 }
 .floor-axis {

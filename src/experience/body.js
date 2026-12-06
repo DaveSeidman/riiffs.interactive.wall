@@ -78,11 +78,14 @@ export function makePerson(id, x, distance, t, wall, gesture = "walk") {
     positions[14] = [0.34, -0.48, -0.08];
     positions[16] = [0.48, -0.81, -0.12];
   }
-  if (gesture === "hands-up") {
-    positions[13] = [-0.36 + sway, -0.76, 0];
-    positions[14] = [0.36 + sway, -0.76, 0];
-    positions[15] = [-0.40 + sway, -1.12, 0];
-    positions[16] = [0.40 + sway, -1.12, 0];
+  if (gesture === "hands-up" || gesture === "hands-wave") {
+    const waving = gesture === "hands-wave";
+    const left = waving ? Math.sin(t * 1.8 + id) : 0;
+    const right = waving ? Math.sin(t * 1.8 + id + 0.85) : 0;
+    positions[13] = [-0.40 + sway + left * 0.04, -0.57, 0];
+    positions[14] = [0.40 + sway + right * 0.04, -0.57, 0];
+    positions[15] = [-0.48 + sway + left * 0.15, -0.80 + left * 0.05, 0];
+    positions[16] = [0.48 + sway + right * 0.15, -0.80 - right * 0.05, 0];
   }
   const a = (wall.yaw * Math.PI) / 180;
   for (const [i, [px, py, pz]] of Object.entries(positions)) {

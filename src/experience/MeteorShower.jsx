@@ -88,15 +88,14 @@ export default function MeteorShower({ engine, astronautBounds, preview }) {
     }
     state.time += step;
     const obstacles = [];
-    for (const name of ['CrustedGasPlanet', 'EclipseSilhouette', 'lunar-moon']) {
+    for (const name of ['CrustedGasPlanet', 'EclipseSilhouette']) {
       const body = root.current.parent.getObjectByName(name);
       if (!body?.visible) continue;
       body.getWorldPosition(state.point);
       body.getWorldScale(state.scale);
       const center = worldToScreen(state.point);
       const radius = state.scale.x / depthScale(state.point.z) * 1.12;
-      obstacles.push({ ...center, hw: radius, hh: radius, backZ: state.point.z - state.scale.z - .22,
-        ring: name !== 'lunar-moon' });
+      obstacles.push({ ...center, hw: radius, hh: radius, backZ: state.point.z - state.scale.z - .22, ring: true });
     }
     for (const name of ['HeroProduct', 'VisitorBottle']) {
       for (const body of root.current.parent.getObjectsByProperty('name', name)) {
@@ -111,7 +110,9 @@ export default function MeteorShower({ engine, astronautBounds, preview }) {
     meteorPath(state.pair.left.wrist, state.pair.right.wrist, wall, obstacles, state.time, state.target);
     const positions = geometry.getAttribute('position');
     for (let i = 0; i <= SEGMENTS; i++) {
-      const point = state.shown[i].lerp(state.target[i], fresh ? 1 : easing);
+      const endDistance = Math.min(i, SEGMENTS - i);
+      const follow = THREE.MathUtils.smoothstep(endDistance, 0, SEGMENTS * .12);
+      const point = state.shown[i].lerp(state.target[i], fresh ? 1 : THREE.MathUtils.lerp(1, easing, follow));
       if (i > 0) {
         const previous = state.shown[i - 1];
         state.distance[i] = state.distance[i - 1] + Math.hypot(point.x - previous.x, point.y - previous.y);

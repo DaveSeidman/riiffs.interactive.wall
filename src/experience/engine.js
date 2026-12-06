@@ -224,7 +224,8 @@ export class ExperienceEngine {
           distance,
           this.time,
           this.wall,
-          this.sim.handsUp[p.id] ? "hands-up"
+          this.sim.handsUp[p.id] === "wave" ? "hands-wave"
+            : this.sim.handsUp[p.id] ? "hands-up"
             : this.sim.raised[p.id] ? "offer"
             : this.sim.motion === "reach"
               ? "reach"

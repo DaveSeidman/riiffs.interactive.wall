@@ -1,6 +1,6 @@
 import {
   BufferGeometry, Color, DoubleSide, Float32BufferAttribute, MeshBasicMaterial, MeshPhysicalMaterial, SkinnedMesh,
-  Uint16BufferAttribute, Vector3,
+  ShaderChunk, Uint16BufferAttribute, Vector3,
 } from 'three';
 import { bottleFleckFunctions, pulseBottleSparkles } from './pulse-pigment.js';
 
@@ -12,10 +12,8 @@ function preparePulseVisor() {
     name: 'Pulse visor glass',
     color: 0x000000,
     side: DoubleSide,
-    transmission: .96,
+    transmission: 1,
     thickness: VISOR_WALL,
-    attenuationColor: new Color(.51, .61, .94),
-    attenuationDistance: .46,
     roughness: .045,
     ior: 1.46,
     specularIntensity: .32,
@@ -24,6 +22,13 @@ function preparePulseVisor() {
     clearcoatRoughness: .045,
     envMapIntensity: .43,
   });
+  // The visor has a black surface color and clear, untinted volume transmission.
+  material.onBeforeCompile = shader => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <transmission_fragment>',
+      ShaderChunk.transmission_fragment.replace('material.diffuseContribution,', 'vec3(1.0),'),
+    );
+  };
   return material;
 }
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { DEFAULT_WALL as wall } from '../src/experience/body.js';
+import { DEFAULT_WALL as wall, makePerson } from '../src/experience/body.js';
 import { METEOR_HOLD_SECONDS, MeteorGesture, meteorDemoPose, meteorPath } from '../src/experience/meteor-shower.js';
 
 const at = (id, x) => meteorDemoPose(id, x, wall);
@@ -42,4 +42,32 @@ test('the route joins the wrists, crests above them, and bends in depth to clear
   assert.ok(near.length > 3);
   assert.ok(near.every(p => ((p.x - planet.x) / planet.hw) ** 2 + ((p.y - planet.y) / planet.hh) ** 2 > 1));
   assert.ok(Math.max(...near.map(p => p.z)) - Math.min(...near.map(p => p.z)) > .2);
+});
+
+test('the arc leaves both actual wrist heights gently even near the bottom of the wall', () => {
+  const left = { x: -2.7, y: -1.02 }, right = { x: 2.5, y: -.58 };
+  const points = Array.from({ length: 97 }, () => ({}));
+  meteorPath(left, right, wall, [], 1, points);
+  assert.deepEqual([points[0].y, points.at(-1).y], [left.y, right.y]);
+  assert.ok(Math.abs(points[4].y - left.y) < .06);
+  assert.ok(Math.abs(points.at(-5).y - right.y) < .06);
+  assert.ok(points[48].y > wall.height * .30);
+});
+
+test('the simulator can wave slowly without breaking the hands-up hold', () => {
+  const gesture = new MeteorGesture();
+  let previousWrist;
+  let distanceTraveled = 0;
+  for (let tick = 0; tick <= 50; tick++) {
+    const time = tick / 20;
+    const people = [makePerson(1, -2.5, .62, time, wall, "hands-wave"), at(2, 2.5)];
+    const wrist = people[0].joints[15].p3.x;
+    if (previousWrist !== undefined) {
+      assert.ok(Math.abs(wrist - previousWrist) < .03);
+      distanceTraveled += Math.abs(wrist - previousWrist);
+    }
+    previousWrist = wrist;
+    assert.equal(Boolean(gesture.update(people, wall, time)), time >= METEOR_HOLD_SECONDS);
+  }
+  assert.ok(distanceTraveled > .25);
 });
