@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import { advanceMeteorPoint, MeteorGesture, meteorDemoPose, meteorLaunchPoint, meteorOrbitOffset, meteorPath } from './meteor-shower.js';
+import {
+  advanceMeteorPoint, MeteorGesture, meteorDemoPose, meteorLaunchPoint, meteorOrbitOffset, meteorPath, meteorStreamSpeed,
+} from './meteor-shower.js';
 import { BONES, projectJoint } from './body.js';
 import { depthScale, screenToWorld, worldToScreen } from './scene-space.js';
 import { smoothMotion } from './smooth-motion.js';
@@ -9,14 +11,13 @@ import { BLUSH_DUST_COLOR, blushDustFalloff } from './fluid-shaders.js';
 
 const SEGMENTS = 96;
 const CONTROL_SEGMENTS = 24;
-const PARTICLES_PER_SIDE = 38;
+const PARTICLES_PER_SIDE = 76;
 const PARTICLE_COUNT = PARTICLES_PER_SIDE * 2;
 const ECHO_COUNT = 31;
 const ECHO_INTERVAL = .05;
 const POINT_COUNT = PARTICLE_COUNT * (ECHO_COUNT + 1);
-const PARTICLE_SPEED = .18;
-const EMISSION_SPACING = .18;
-const SWIRL_SECONDS = 1;
+const EMISSION_SPACING = .09;
+const SWIRL_SECONDS = 1.38;
 const LAUNCH_SECONDS = .84;
 const HAND_DEPTH = 3.05;
 
@@ -238,7 +239,7 @@ export default function MeteorShower({ engine, preview, mode }) {
       let visibility, size, front;
       if (particle.age < LAUNCH_SECONDS) {
         const join = launchPoints[side], next = state.samples[side === 0 ? 1 : SEGMENTS - 1];
-        state.arrival.set(next.x - join.x, next.y - join.y).setLength(wall.height * PARTICLE_SPEED);
+        state.arrival.set(next.x - join.x, next.y - join.y).setLength(meteorStreamSpeed(end, wall.height));
         meteorLaunchPoint(particle.origin, particle.launchVelocity, join, state.arrival,
           particle.age / LAUNCH_SECONDS, LAUNCH_SECONDS, state.point);
         screenToWorld(state.point, state.point.z, state.point);
@@ -248,14 +249,14 @@ export default function MeteorShower({ engine, preview, mode }) {
       } else if (particle.swirlAge >= 0) {
         particle.swirlAge = Math.min(SWIRL_SECONDS, particle.swirlAge + step);
         const age = particle.swirlAge;
-        const fade = 1 - THREE.MathUtils.smoothstep(age, .36, SWIRL_SECONDS);
+        const fade = 1 - THREE.MathUtils.smoothstep(age, .52, SWIRL_SECONDS);
         const offset = meteorOrbitOffset(particle.phase, particle.entryAngle, age, seed, wall.height, state.offset);
         front = offset.z / (wall.height * .12);
         screenToWorld(center, center.z, state.point).addScaledVector(offset, centerDepth);
         visibility = fade;
         size = (.91 + .27 * THREE.MathUtils.smoothstep(age, 0, .28)) * Math.sqrt(fade);
       } else {
-        const speed = wall.height * PARTICLE_SPEED;
+        const speed = meteorStreamSpeed(end - particle.distance, wall.height);
         particle.distance += speed * Math.min(step, particle.age - LAUNCH_SECONDS);
         const traveled = Math.min(particle.distance, end);
         const distance = side === 0 ? traveled : length - traveled;

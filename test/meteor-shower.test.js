@@ -3,7 +3,7 @@ import test from 'node:test';
 import { DEFAULT_WALL as wall, makePerson } from '../src/experience/body.js';
 import {
   advanceMeteorPoint, METEOR_HOLD_SECONDS, METEOR_MAX_ACCELERATION, METEOR_MAX_SPEED,
-  MeteorGesture, meteorDemoPose, meteorLaunchHeight, meteorLaunchPoint, meteorOrbitOffset, meteorPath,
+  MeteorGesture, meteorDemoPose, meteorLaunchHeight, meteorLaunchPoint, meteorOrbitOffset, meteorPath, meteorStreamSpeed,
 } from '../src/experience/meteor-shower.js';
 
 const at = (id, x) => meteorDemoPose(id, x, wall);
@@ -53,13 +53,21 @@ test('path motion gains speed, brakes, and keeps its momentum through a sudden t
 });
 
 test('tilted meteor orbits cross both sides of the sphere at a constant radius', () => {
-  const samples = Array.from({ length: 61 }, (_, frame) => meteorOrbitOffset(1, .6, frame / 60, .5, wall.height, {}));
+  const samples = Array.from({ length: 83 }, (_, frame) => meteorOrbitOffset(1, .6, frame / 60, .5, wall.height, {}));
   const radius = Math.hypot(samples[0].x, samples[0].y, samples[0].z);
   assert.ok(samples.every(({ x, y, z }) => Math.abs(Math.hypot(x, y, z) - radius) < 1e-9));
   assert.ok(Math.max(...samples.map(p => p.z)) > radius * .80);
   assert.ok(Math.min(...samples.map(p => p.z)) < -radius * .80);
   const oppositeTilt = meteorOrbitOffset(-1, .6, .4, .5, wall.height, {});
   assert.ok(Math.abs(samples[24].z + oppositeTilt.z) < 1e-9);
+});
+
+test('meteor streams brake progressively near the center while still reaching it', () => {
+  const cruising = meteorStreamSpeed(wall.height, wall.height);
+  const braking = meteorStreamSpeed(wall.height * .14, wall.height);
+  const arrival = meteorStreamSpeed(0, wall.height);
+  assert.ok(cruising > braking && braking > arrival);
+  assert.ok(arrival > 0 && arrival < cruising * .3);
 });
 
 test('two nearby poses on the same side can trigger after both hands stay up for 1.5 seconds', () => {

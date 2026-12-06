@@ -11,6 +11,10 @@ const smooth = value => {
   const t = clamp(value, 0, 1);
   return t * t * (3 - 2 * t);
 };
+
+export function meteorStreamSpeed(remaining, wallHeight) {
+  return wallHeight * .135 * (.24 + .76 * smooth(remaining / (wallHeight * .28)));
+}
 const smoothMax = (a, b, width) => {
   const blend = Math.max(0, width - Math.abs(a - b)) / width;
   return Math.max(a, b) + blend * blend * width * .25;
@@ -43,7 +47,7 @@ export function advanceMeteorPoint(point, velocity, target, dt, wallHeight) {
 export function meteorOrbitOffset(phase, entry, age, seed, wallHeight, out) {
   const latitude = (seed - .5) * 1.32;
   const tilt = (.72 + .55 * seed) * Math.sign(Math.sin(phase * 1.37) || 1);
-  const turn = (age - .13 * (1 - Math.exp(-age / .13))) * 6.1;
+  const turn = (age - .19 * (1 - Math.exp(-age / .19))) * 3.85;
   const radius = wallHeight * (.093 + seed * .024);
   // The orbit starts at the entry point. Combine its radial vector with a
   // tilted tangent so the star crosses the front and back of the same shell.
