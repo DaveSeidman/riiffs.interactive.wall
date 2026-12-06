@@ -2,8 +2,8 @@ import { effectProjection } from './effect-projection.js';
 import { makePerson } from './body.js';
 
 export const METEOR_HOLD_SECONDS = 1.5;
-export const METEOR_MAX_SPEED = 1.15;
-export const METEOR_MAX_ACCELERATION = 4;
+export const METEOR_MAX_SPEED = .60;
+export const METEOR_MAX_ACCELERATION = 1.65;
 const MAX_POSE_GAP = .35;
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
 const mix = (a, b, amount) => a + (b - a) * amount;
@@ -26,7 +26,7 @@ export function advanceMeteorPoint(point, velocity, target, dt, wallHeight) {
   const maxSpeed = METEOR_MAX_SPEED * wallHeight;
   const maxAcceleration = METEOR_MAX_ACCELERATION * wallHeight;
   const approach = distance > 0
-    ? Math.min(maxSpeed, distance * 7, Math.sqrt(2 * maxAcceleration * distance)) / distance : 0;
+    ? Math.min(maxSpeed, distance * 4.1, Math.sqrt(2 * maxAcceleration * distance)) / distance : 0;
 
   const vx = velocity.x, vy = velocity.y, vz = velocity.z * depthWeight;
   const dvx = dx * approach - vx, dvy = dy * approach - vy, dvz = dz * approach - vz;

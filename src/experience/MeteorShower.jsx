@@ -7,7 +7,10 @@ import { depthScale, screenToWorld, worldToScreen } from './scene-space.js';
 import { smoothMotion } from './smooth-motion.js';
 
 const SEGMENTS = 96;
+const CONTROL_SEGMENTS = 24;
 const MARKERS = 6;
+const MARKER_SPEED = 1.05 / 4;
+const MARKER_SPACING_SECONDS = .92;
 const LEFT = new THREE.Color('#a0ddff');
 const RIGHT = new THREE.Color('#ff9fcb');
 
@@ -57,19 +60,23 @@ const guideFragment = `
 
 export default function MeteorShower({ engine, preview }) {
   const root = useRef(), guide = useRef(), markers = useRef(), figures = useRef();
-  const state = useMemo(() => ({
-    gesture: new MeteorGesture(), alpha: 0, time: 0, pair: null, pathReady: false,
-    target: Array.from({ length: SEGMENTS + 1 }, () => new THREE.Vector3()),
-    shown: Array.from({ length: SEGMENTS + 1 }, () => new THREE.Vector3()),
-    velocity: Array.from({ length: SEGMENTS + 1 }, () => new THREE.Vector3()),
-    distance: new Float32Array(SEGMENTS + 1),
-    reveal: Array.from({ length: 2 }, () => ({
-      position: new THREE.Vector3(), velocity: new THREE.Vector3(), target: new THREE.Vector3(),
-    })),
-    trails: Array.from({ length: MARKERS * 2 }, (_, i) => ({ distance: 0, age: -(i % MARKERS) * .23 })),
-    point: new THREE.Vector3(), scale: new THREE.Vector3(), marker: new THREE.Object3D(),
-    demoTime: 0, preview: false,
-  }), []);
+  const state = useMemo(() => {
+    const controlPoints = Array.from({ length: CONTROL_SEGMENTS + 1 }, () => new THREE.Vector3());
+    return {
+      gesture: new MeteorGesture(), alpha: 0, time: 0, pair: null, pathReady: false,
+      target: controlPoints.map(() => new THREE.Vector3()),
+      curve: new THREE.CatmullRomCurve3(controlPoints, false, 'catmullrom', .4),
+      samples: Array.from({ length: SEGMENTS + 1 }, () => new THREE.Vector3()),
+      velocity: controlPoints.map(() => new THREE.Vector3()),
+      distance: new Float32Array(SEGMENTS + 1),
+      reveal: Array.from({ length: 2 }, () => ({
+        position: new THREE.Vector3(), velocity: new THREE.Vector3(), target: new THREE.Vector3(),
+      })),
+      trails: Array.from({ length: MARKERS * 2 }, () => ({ distance: 0, age: 0 })),
+      point: new THREE.Vector3(), scale: new THREE.Vector3(), marker: new THREE.Object3D(),
+      demoTime: 0, preview: false,
+    };
+  }, []);
   const geometry = useMemo(guideGeometry, []);
   const guideUniforms = useMemo(() => ({
     uReach: { value: new THREE.Vector2() }, uLength: { value: 0 },
@@ -105,7 +112,7 @@ export default function MeteorShower({ engine, preview }) {
       positions.needsUpdate = true;
     }
     const pair = state.gesture.update(people, wall, stamp, framing);
-    smoothMotion(state, 'alpha', Number(!!pair), step, 4.5);
+    smoothMotion(state, 'alpha', Number(!!pair), step, 3.4);
     state.pair = pair ?? state.pair;
     const drawing = !!pair || (!!state.pair && state.alpha > .002);
     root.current.visible = preview || drawing;
@@ -117,7 +124,7 @@ export default function MeteorShower({ engine, preview }) {
       state.pathReady = false;
       return;
     }
-    state.time += step;
+    state.time += step * .65;
     const planets = [];
     for (const name of ['CrustedGasPlanet', 'EclipseSilhouette']) {
       const body = root.current.parent.getObjectByName(name);
@@ -130,17 +137,18 @@ export default function MeteorShower({ engine, preview }) {
     }
     meteorPath(state.pair.left.wrist, state.pair.right.wrist, wall, planets, state.time, state.target);
     const positions = geometry.getAttribute('position'), distances = geometry.getAttribute('aDistance');
-    for (let i = 0; i <= SEGMENTS; i++) {
-      const point = state.shown[i];
+    for (let i = 0; i <= CONTROL_SEGMENTS; i++) {
+      const point = state.curve.points[i];
       if (state.pathReady) advanceMeteorPoint(point, state.velocity[i], state.target[i], step, wall.height);
       else {
         point.copy(state.target[i]);
         state.velocity[i].setScalar(0);
       }
-      if (i > 0) {
-        const previous = state.shown[i - 1];
-        state.distance[i] = state.distance[i - 1] + Math.hypot(point.x - previous.x, point.y - previous.y);
-      }
+    }
+    for (let i = 0; i <= SEGMENTS; i++) {
+      const point = state.curve.getPoint(i / SEGMENTS, state.samples[i]);
+      const previous = state.samples[i - 1];
+      if (previous) state.distance[i] = state.distance[i - 1] + Math.hypot(point.x - previous.x, point.y - previous.y);
     }
     const middle = state.distance[SEGMENTS / 2], length = state.distance[SEGMENTS];
     const sideLengths = [middle, length - middle];
@@ -157,12 +165,13 @@ export default function MeteorShower({ engine, preview }) {
     if (!state.pathReady) {
       state.trails.forEach((trail, i) => {
         trail.distance = 0;
-        trail.age = -(i % MARKERS) * .23;
+        trail.age = -(i % MARKERS) * MARKER_SPACING_SECONDS;
       });
       state.pathReady = true;
     }
     for (let i = 0; i <= SEGMENTS; i++) {
-      const point = state.shown[i], before = state.shown[Math.max(0, i - 1)], after = state.shown[Math.min(SEGMENTS, i + 1)];
+      const point = state.samples[i];
+      const before = state.samples[Math.max(0, i - 1)], after = state.samples[Math.min(SEGMENTS, i + 1)];
       const dx = after.x - before.x, dy = after.y - before.y;
       const width = wall.height * .0028 / Math.max(.001, Math.hypot(dx, dy));
       screenToWorld({ x: point.x - dy * width, y: point.y + dx * width }, point.z, state.point);
@@ -185,7 +194,7 @@ export default function MeteorShower({ engine, preview }) {
       const side = i < MARKERS ? 0 : 1;
       const trail = state.trails[i], end = sideLengths[side];
       trail.age += step;
-      const speed = wall.height * 1.05 * THREE.MathUtils.smoothstep(trail.age, 0, .36);
+      const speed = wall.height * MARKER_SPEED * THREE.MathUtils.smoothstep(trail.age, 0, .72);
       trail.distance += speed * step;
       const traveled = Math.min(trail.distance, end);
       const distance = side === 0 ? traveled : length - traveled;
@@ -195,14 +204,14 @@ export default function MeteorShower({ engine, preview }) {
       let index = 0;
       while (index < SEGMENTS - 1 && state.distance[index + 1] < distance) index++;
       const fraction = (distance - state.distance[index]) / Math.max(.0001, state.distance[index + 1] - state.distance[index]);
-      state.point.copy(state.shown[index]).lerp(state.shown[index + 1], fraction);
+      state.point.copy(state.samples[index]).lerp(state.samples[index + 1], fraction);
       screenToWorld(state.point, state.point.z + .014, state.marker.position);
       state.marker.scale.setScalar(visibility * depthScale(state.point.z) * wall.height * .006);
       state.marker.updateMatrix();
       markers.current.setMatrixAt(i, state.marker.matrix);
       if (trail.distance >= end) {
         trail.distance = 0;
-        trail.age = -.18;
+        trail.age = -.72;
       }
     }
     markers.current.instanceMatrix.needsUpdate = true;

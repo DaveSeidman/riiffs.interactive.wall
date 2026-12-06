@@ -24,7 +24,7 @@ test('path motion gains speed, brakes, and keeps its momentum through a sudden t
   advance();
   assert.ok(point.x > 0 && point.x < .01);
   for (let step = 0; step < 45; step++) advance();
-  assert.ok(velocity.x > 2);
+  assert.ok(velocity.x > METEOR_MAX_SPEED * wall.height * .9);
   target.x = -2;
   advance();
   assert.ok(velocity.x > 0);
