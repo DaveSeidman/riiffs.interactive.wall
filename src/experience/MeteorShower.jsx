@@ -11,12 +11,12 @@ import { blushDustFalloff } from './fluid-shaders.js';
 
 const SEGMENTS = 96;
 const CONTROL_SEGMENTS = 24;
-const PARTICLES_PER_SIDE = 76;
+const PARTICLES_PER_SIDE = 228;
 const PARTICLE_COUNT = PARTICLES_PER_SIDE * 2;
 const ECHO_COUNT = 31;
 const ECHO_INTERVAL = .05;
 const POINT_COUNT = PARTICLE_COUNT * (ECHO_COUNT + 1);
-const EMISSION_SPACING = .09;
+const EMISSION_SPACING = .03;
 const LAUNCH_TANGENT_SECONDS = .84;
 const LAUNCH_SAMPLES = 10;
 const HAND_DEPTH = 3.05;
