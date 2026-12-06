@@ -415,6 +415,10 @@ function App() {
       new URLSearchParams(location.search).has("output"),
     );
   const [skeletonToast, setSkeletonToast] = useState(null);
+  const [meteorOverride, setMeteorOverride] = useState(() =>
+    inputParams.has("meteors") ? inputParams.get("meteors") === "1" : null);
+  const meteorShower = meteorOverride ?? source === "simulation";
+  const [meteorPreview, setMeteorPreview] = useState(false);
   const skeletonToastTimer = useRef(null);
   const skeletonVisibility = useRef(settings.skeletons);
   const [recording, setRecording] = useState(false),
@@ -529,6 +533,21 @@ function App() {
     modeRequest.current = next;
     if (liveWall) import.meta.hot?.send("lunar:mode-cue:set", next);
   }, [mode, liveWall]);
+  const toggleMeteorShower = useCallback(() => {
+    const enabled = !meteorShower;
+    const url = new URL(location.href);
+    url.searchParams.set("meteors", enabled ? "1" : "0");
+    history.replaceState(null, "", url);
+    setMeteorOverride(enabled);
+  }, [meteorShower]);
+  const toggleMeteorPreview = useCallback(() => {
+    if (source !== "simulation" || mode !== "pulse") return;
+    if (!meteorShower) toggleMeteorShower();
+    setMeteorPreview(preview => !preview);
+  }, [meteorShower, mode, source, toggleMeteorShower]);
+  useEffect(() => {
+    if (!meteorShower || mode !== "pulse" || source !== "simulation") setMeteorPreview(false);
+  }, [meteorShower, mode, source]);
   useEffect(() => {
     const key = (e) => {
       if (
@@ -546,12 +565,16 @@ function App() {
         toggleSkeletons();
       if (e.key.toLowerCase() === "m" && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey)
         switchMode();
+      if (mode === "pulse" && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (e.key.toLowerCase() === "g") toggleMeteorShower();
+        if (e.key.toLowerCase() === "t") toggleMeteorPreview();
+      }
       if (e.key.toLowerCase() === "h") setPresentation((v) => !v);
       if (e.key === "Escape") setPresentation(false);
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [engine, toggleSkeletons, switchMode]);
+  }, [engine, mode, toggleSkeletons, switchMode, toggleMeteorPreview, toggleMeteorShower]);
   const change = (key, value) => {
     if (key === "skeletons") setSkeletonVisibility(value);
     else setSettings(current => ({ ...current, [key]: value }));
@@ -703,6 +726,8 @@ function App() {
                     modeRequest={modeRequest}
                     fluidVersion={fluidVersion}
                     onReady={onReady}
+                    meteorShower={meteorShower}
+                    meteorPreview={meteorPreview && source === "simulation"}
                   />
                 </RenderBoundary>
                 {source === "kinect" && settings.skeletons && <KinectSkeletonOverlay engine={engine} />}
@@ -942,7 +967,17 @@ function App() {
               reset={() => setFluidVersion((v) => v + 1)}
             />
           ) : tab === "scene" ? (
-            <InteractionControls engine={engine} onChange={refresh} />
+            <>
+              <InteractionControls engine={engine} onChange={refresh} />
+              <div className="inspector-content">
+                <div className="control-section">
+                  <Toggle label="Meteor shower" value={meteorShower} onChange={toggleMeteorShower} />
+                  {source === "simulation" && <button className="capture-button" onClick={toggleMeteorPreview}>
+                    {meteorPreview ? "Stop meteor preview" : "Preview with two bodies"} <kbd>T</kbd>
+                  </button>}
+                </div>
+              </div>
+            </>
           ) : tab === "field" ? (
             <div className="inspector-content">
               <div className="control-section">
@@ -1214,6 +1249,11 @@ function App() {
         <div className="exit-presentation output-mode">
           Press <kbd>M</kbd> for {mode === "pulse" ? "Blush" : "Pulse"}
         </div>
+      )}
+      {presentation && mode === "pulse" && (
+        <button className="exit-presentation output-meteors" aria-pressed={meteorShower} onClick={toggleMeteorShower}>
+          Meteor shower <kbd>G</kbd>
+        </button>
       )}
       {skeletonToast && (
         <div className="toast skeleton-toast" role="status">{skeletonToast}</div>

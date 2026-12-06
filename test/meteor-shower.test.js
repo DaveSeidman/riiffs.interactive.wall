@@ -1,0 +1,45 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { DEFAULT_WALL as wall } from '../src/experience/body.js';
+import { METEOR_HOLD_SECONDS, MeteorGesture, meteorDemoPose, meteorPath } from '../src/experience/meteor-shower.js';
+
+const at = (id, x) => meteorDemoPose(id, x, wall);
+const updateThrough = (gesture, people, start, end) => {
+  for (let tick = start; tick <= end; tick++) gesture.update(people, wall, tick / 20);
+  return gesture.pair;
+};
+
+test('the meteor guide waits for two opposite-side poses to hold both hands up for 1.5 seconds', () => {
+  const gesture = new MeteorGesture(), left = at(1, -2.5), right = at(2, 2.5);
+  const sameSide = at(3, -2);
+  assert.equal(updateThrough(gesture, [left, sameSide], 0, 34), null);
+  assert.equal(updateThrough(gesture, [left, right], 35, 64), null);
+  assert.equal(METEOR_HOLD_SECONDS, 1.5);
+  const pair = gesture.update([right, left], wall, 65 / 20);
+  assert.deepEqual([pair.left.id, pair.right.id], [1, 2]);
+  right.joints[15].p3.y = right.joints[11].p3.y;
+  assert.equal(gesture.update([left, right], wall, 66 / 20), null);
+});
+
+test('reusing a frozen pose frame does not qualify it and gaps reset the hold', () => {
+  const gesture = new MeteorGesture(), people = [at(1, -2.5), at(2, 2.5)];
+  assert.equal(updateThrough(gesture, people, 0, 20), null);
+  for (let frame = 0; frame < 90; frame++) assert.equal(gesture.update(people, wall, 1), null);
+  assert.equal(updateThrough(gesture, people, 32, 61), null);
+  assert.ok(gesture.update(people, wall, 62 / 20));
+  assert.equal(gesture.update([], wall, 62 / 20), null);
+});
+
+test('the route joins the wrists, crests above them, and bends in depth to clear a planet', () => {
+  const left = { x: -2.7, y: .11 }, right = { x: 2.5, y: .19 };
+  const planet = { x: -.85, y: .40, hw: .26, hh: .28, backZ: -.5, ring: true };
+  const points = Array.from({ length: 97 }, () => ({}));
+  meteorPath(left, right, wall, [planet], 1, points);
+  const [first, middle, last] = [points[0], points[48], points.at(-1)];
+  assert.deepEqual([first.x, first.y, last.x, last.y], [left.x, left.y, right.x, right.y]);
+  assert.ok(middle.y > Math.max(left.y, right.y) + .35);
+  const near = points.filter(p => Math.abs(p.x - planet.x) < planet.hw);
+  assert.ok(near.length > 3);
+  assert.ok(near.every(p => ((p.x - planet.x) / planet.hw) ** 2 + ((p.y - planet.y) / planet.hh) ** 2 > 1));
+  assert.ok(Math.max(...near.map(p => p.z)) - Math.min(...near.map(p => p.z)) > .2);
+});

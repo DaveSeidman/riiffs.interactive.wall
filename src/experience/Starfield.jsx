@@ -21,6 +21,7 @@ import Blush from "./Blush.jsx";
 import QuietBrandingOverlay from "./QuietBranding.jsx";
 import { Astronaut, BlushObjects, Eclipse } from "./CelestialGuests.jsx";
 import BlushFruit from "./BlushFruit.jsx";
+import MeteorShower from "./MeteorShower.jsx";
 import { moonVisible, productsVisible } from "./interactions.js";
 import { StellarOrbits } from "./stellar-orbits.js";
 import { choreographWall } from "./wall-render.js";
@@ -865,6 +866,8 @@ export default function Starfield({
   onReady,
   wallRender,
   offlineRender = false,
+  meteorShower = false,
+  meteorPreview = false,
 }) {
   const [overlap,setOverlap]=useState(false);
   const pulseRoot=useRef(),blushRoot=useRef();
@@ -909,6 +912,7 @@ export default function Starfield({
         {(!wallRender || wallRender.pulseSweep) && <Eclipse engine={engine} plate={wallRender} astronautBounds={astronautBounds} planets={planets}/>}
         {!wallRender && <Astronaut engine={engine} screenBounds={astronautBounds} planets={planets}/>}
         {!wallRender && <QuietBrandingOverlay engine={engine} mode="pulse"/>}
+        {!wallRender && mode === 'pulse' && meteorShower && <MeteorShower engine={engine} astronautBounds={astronautBounds} preview={meteorPreview} />}
       </group>}
       <Skeletons engine={engine} visible={settings.skeletons} />
       <Post wallRender={wallRender} pulseRoot={pulseRoot} blushRoot={blushRoot} setOverlap={setOverlap} bloom={settings.bloom} mode={mode} onReady={onReady} onModeChange={onModeChange} modeRequest={modeRequest} />

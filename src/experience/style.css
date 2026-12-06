@@ -1178,6 +1178,9 @@ input[type="range"]::-webkit-slider-thumb {
 .presentation .output-mode {
   top: 108px;
 }
+.presentation .output-meteors {
+  top: 152px;
+}
 .presentation .exit-presentation:hover,
 .presentation .exit-presentation:focus-visible {
   opacity: 1;
