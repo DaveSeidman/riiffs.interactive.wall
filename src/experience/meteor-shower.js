@@ -40,6 +40,22 @@ export function advanceMeteorPoint(point, velocity, target, dt, wallHeight) {
   point.z += (vz / depthWeight + velocity.z) * .5 * dt;
 }
 
+export function meteorOrbitOffset(phase, entry, age, seed, wallHeight, out) {
+  const latitude = (seed - .5) * 1.32;
+  const tilt = (.72 + .55 * seed) * Math.sign(Math.sin(phase * 1.37) || 1);
+  const turn = (age - .13 * (1 - Math.exp(-age / .13))) * 6.1;
+  const radius = wallHeight * (.093 + seed * .024);
+  // The orbit starts at the entry point. Combine its radial vector with a
+  // tilted tangent so the star crosses the front and back of the same shell.
+  const radial = Math.cos(turn), tangent = Math.sin(turn);
+  const across = radial * Math.cos(latitude) - tangent * Math.sin(tilt) * Math.sin(latitude);
+  const east = tangent * Math.cos(tilt);
+  out.x = radius * (across * Math.cos(entry) - east * Math.sin(entry));
+  out.y = radius * (across * Math.sin(entry) + east * Math.cos(entry));
+  out.z = radius * (radial * Math.sin(latitude) + tangent * Math.sin(tilt) * Math.cos(latitude));
+  return out;
+}
+
 export function meteorDemoPose(id, x, wall, waveTime) {
   return makePerson(id, x, .62, waveTime ?? 0, wall, waveTime === undefined ? "hands-up" : "hands-wave");
 }

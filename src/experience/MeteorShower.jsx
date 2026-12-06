@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import { advanceMeteorPoint, MeteorGesture, meteorDemoPose, meteorPath } from './meteor-shower.js';
+import { advanceMeteorPoint, MeteorGesture, meteorDemoPose, meteorOrbitOffset, meteorPath } from './meteor-shower.js';
 import { BONES, projectJoint } from './body.js';
 import { depthScale, screenToWorld, worldToScreen } from './scene-space.js';
 import { smoothMotion } from './smooth-motion.js';
@@ -16,16 +16,6 @@ const POINT_COUNT = PARTICLE_COUNT * (ECHO_COUNT + 1);
 const PARTICLE_SPEED = .18;
 const EMISSION_SPACING = .18;
 const SWIRL_SECONDS = 1;
-
-function orbitOffset(particle, entry, age, seed, wallHeight, out) {
-  const latitude = (seed - .5) * 1.32
-    + .42 * (Math.sin(particle.phase + age * 4.5) - Math.sin(particle.phase));
-  const turn = age - .13 * (1 - Math.exp(-age / .13));
-  const longitude = entry + turn * 6.1;
-  const radius = wallHeight * (.093 + seed * .024);
-  const ring = radius * Math.cos(latitude);
-  return out.set(ring * Math.cos(longitude), ring * Math.sin(longitude), radius * Math.sin(latitude));
-}
 
 function particleGeometry() {
   const geometry = new THREE.BufferGeometry();
@@ -60,10 +50,11 @@ const particleFragment = `
     if (r > 1. || vLight < .001) discard;
     float core = exp(-r*r*24.);
     float halo = exp(-r*r*5.)*.20;
-    vec3 color = vSeed < .25 ? vec3(1.,.86,.58)
-      : vSeed < .50 ? vec3(1.,.69,.81)
-      : vSeed < .75 ? vec3(.97,.95,1.) : vec3(.78,.69,1.);
-    color = mix(color, vec3(1.,.96,.91), core * .45);
+    vec3 violet = mix(vec3(.45,.16,.96), vec3(.65,.34,1.), smoothstep(.43,1.,vSeed));
+    vec3 color = vSeed < .17 ? vec3(1.,.81,.40)
+      : vSeed < .34 ? vec3(.98,.52,.75)
+      : vSeed < .43 ? vec3(.93,.88,1.) : violet;
+    color = mix(color, vec3(.82,.70,1.), core * .24);
     gl_FragColor = vec4(color * (core + halo) * vLight, 1.);
   }
 `;
@@ -191,6 +182,7 @@ export default function MeteorShower({ engine, preview }) {
     stars.current.material.uniforms.uEchoPhase.value = state.echoClock / (ECHO_INTERVAL * (ECHO_COUNT + 1));
     const reaches = state.reveal.map(side => Math.max(0, side.position.x));
     const center = state.samples[SEGMENTS / 2];
+    const centerDepth = depthScale(center.z);
     const entryAngles = [-6, 6].map(offset => {
       const approach = state.samples[SEGMENTS / 2 + offset];
       return Math.atan2(approach.y - center.y, approach.x - center.x);
@@ -205,12 +197,9 @@ export default function MeteorShower({ engine, preview }) {
         particle.swirlAge = Math.min(SWIRL_SECONDS, particle.swirlAge + step);
         const age = particle.swirlAge;
         const fade = 1 - THREE.MathUtils.smoothstep(age, .36, SWIRL_SECONDS);
-        const offset = orbitOffset(particle, particle.entryAngle, age, seed, wall.height, state.offset);
+        const offset = meteorOrbitOffset(particle.phase, particle.entryAngle, age, seed, wall.height, state.offset);
         front = offset.z / (wall.height * .12);
-        state.point.copy(center);
-        state.point.x += offset.x;
-        state.point.y += offset.y;
-        state.point.z += offset.z * depthScale(center.z);
+        screenToWorld(center, center.z, state.point).addScaledVector(offset, centerDepth);
         visibility = fade;
         size = (.91 + .27 * THREE.MathUtils.smoothstep(age, 0, .28)) * Math.sqrt(fade);
       } else {
@@ -240,22 +229,24 @@ export default function MeteorShower({ engine, preview }) {
         const merge = 1 - THREE.MathUtils.smoothstep(end - traveled, 0, wall.height * .24);
         if (merge > 0) {
           const entry = entryAngles[side] + .58 * Math.sin(particle.phase);
-          const offset = orbitOffset(particle, entry, 0, seed, wall.height, state.offset);
-          state.point.x += offset.x * merge;
-          state.point.y += offset.y * merge;
-          state.point.z += offset.z * depthScale(center.z) * merge;
+          const offset = meteorOrbitOffset(particle.phase, entry, 0, seed, wall.height, state.offset);
+          const depthOffset = offset.z * centerDepth;
+          const perspective = centerDepth / depthScale(center.z + depthOffset);
+          state.point.x += ((center.x + offset.x) * perspective - center.x) * merge;
+          state.point.y += ((center.y + offset.y) * perspective - center.y) * merge;
+          state.point.z += depthOffset * merge;
           front = THREE.MathUtils.lerp(front, offset.z / (wall.height * .12), merge);
           if (particle.distance >= end && particle.age > 0) {
             particle.entryAngle = entry;
             particle.swirlAge = 0;
           }
         }
+        screenToWorld(state.point, state.point.z, state.point);
       }
-      screenToWorld(state.point, state.point.z, state.point);
       position.setXYZ(i, state.point.x, state.point.y, state.point.z);
       const sparkle = .86 + .14 * Math.sin(particle.age * 3 + particle.phase);
-      aLight.setX(i, state.alpha * visibility * sparkle * (.95 + seed * 1.8) * (.84 + front * .16));
-      aRadius.setX(i, size * (7.5 + 12 * seed ** 3) * (.91 + front * .09));
+      aLight.setX(i, state.alpha * visibility * sparkle * (.79 + seed * 1.65) * (.75 + front * .25));
+      aRadius.setX(i, size * (7.5 + 12 * seed ** 3) * (.85 + front * .15));
       if (particle.swirlAge >= SWIRL_SECONDS) {
         particle.distance = 0;
         particle.age = -.46 - seed * .6;
