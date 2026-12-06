@@ -10,7 +10,7 @@ const VISOR_WALL = .026;
 function preparePulseVisor() {
   const material = new MeshPhysicalMaterial({
     name: 'Pulse visor glass',
-    color: new Color(.90, .69, .99),
+    color: 0x000000,
     side: DoubleSide,
     transmission: .96,
     thickness: VISOR_WALL,
