@@ -74,8 +74,8 @@ export function meteorLaunchHeight(wristY, wallHeight) {
 }
 
 // Build in projected wall units so the launch follows the wrist horizontally.
-// Z rolls the guide around foreground objects without skewing the curve.
-export function meteorPath(left, right, wall, obstacles, time, points) {
+// Z rolls the guide around the small planets without skewing the curve.
+export function meteorPath(left, right, wall, planets, time, points) {
   const height = wall.height, top = height * .438, bottom = -height * .43;
   const leftY = meteorLaunchHeight(left.y, height), rightY = meteorLaunchHeight(right.y, height);
   const crest = clamp(Math.max(height * .32, (leftY + rightY) * .5 + height * .25), height * .32, top);
@@ -91,8 +91,9 @@ export function meteorPath(left, right, wall, obstacles, time, points) {
   const span = endX - startX;
   const padding = height * .065;
   const route = [];
-  for (const obstacle of obstacles) {
-    const { x, y, hw, hh } = obstacle;
+  let loop = null;
+  for (const [index, planet] of planets.entries()) {
+    const { x, y, hw, hh, z, depthRadius } = planet;
     const t = (x - startX) / span;
     if (t < -.09 || t > 1.09) continue;
     const baseline = arch(clamp(t, 0, 1));
@@ -100,11 +101,19 @@ export function meteorPath(left, right, wall, obstacles, time, points) {
     const above = y + hh + padding < top;
     const below = y - hh - padding > bottom;
     const side = above && (!below || baseline >= y) ? 1 : below ? -1 : 0;
-    route.push({ ...obstacle, side, reach: hw * 1.26 + padding, shoulder: hw + 3 * padding });
+    const backZ = z - depthRadius - .22;
+    route.push({ ...planet, backZ, side, reach: hw * 1.26 + padding, shoulder: hw + 3 * padding });
+
+    const phase = time % 12 - index * 5;
+    const timing = smooth((phase - 2) / .8) * smooth((5.5 - phase) / .9);
+    const overlap = 1 - smooth((Math.abs(lifted(clamp(t, 0, 1)) - y) - hh * .58) / (hh * .42));
+    const room = smooth((Math.min(x - startX, endX - x) - hw * 2) / hw);
+    const weight = timing * overlap * room;
+    if (weight > 0) loop = { ...planet, weight };
   }
   for (let i = 0; i < points.length; i++) {
     const t = i / (points.length - 1);
-    const x = mix(startX, endX, t);
+    let x = mix(startX, endX, t);
     let y = lifted(t), z = 2.15 + .45 * Math.sin(4 * Math.PI * t - time * .7) * Math.sin(Math.PI * t);
     let above = -Infinity, below = Infinity, behind = 0, farZ = z;
     const taper = smooth(Math.min(t, 1 - t) * 6);
@@ -121,7 +130,7 @@ export function meteorPath(left, right, wall, obstacles, time, points) {
       if (!obstacle.side || (above > below && Number.isFinite(above) && Number.isFinite(below))) {
         behind = Math.max(behind, influence);
         farZ = Math.min(farZ, obstacle.backZ);
-      } else if (obstacle.ring) {
+      } else {
         // The ribbon bends around the planet in depth as it clears the visible limb.
         z += influence * rim * .65 * Math.sin((x - obstacle.x) / obstacle.reach * Math.PI);
       }
@@ -130,12 +139,22 @@ export function meteorPath(left, right, wall, obstacles, time, points) {
       if (Number.isFinite(above)) y = smoothMax(y, above, padding);
       if (Number.isFinite(below)) y = -smoothMax(-y, -below, padding);
     }
+    z = mix(z, farZ, behind);
+    if (loop) {
+      const relativeX = (x - loop.x) / loop.hw;
+      const blend = loop.weight * taper * (1 - smooth((Math.abs(relativeX) - 1.7) / 1.3));
+      const angle = Math.PI * (1 + 3 * clamp(relativeX / 3.4 + .5, 0, 1));
+      const across = Math.cos(angle), around = Math.sin(angle);
+      x = mix(x, loop.x + across * loop.hw * 1.65, blend);
+      y = mix(y, loop.y + (around * .97 + across * .25) * loop.hh, blend);
+      z = mix(z, loop.z + around * loop.depthRadius * 1.65, blend);
+    }
     const point = points[i];
     point.x = i === 0 ? left.x : i === points.length - 1 ? right.x : x;
     const baseline = arch(t);
     point.y = i === 0 ? leftY : i === points.length - 1 ? rightY
       : clamp(y, Math.min(bottom, baseline), Math.max(top, baseline));
-    point.z = mix(z, farZ, behind);
+    point.z = z;
   }
   return points;
 }

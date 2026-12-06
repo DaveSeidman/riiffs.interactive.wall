@@ -32,7 +32,7 @@ test('reusing a frozen pose frame does not qualify it and gaps reset the hold', 
 
 test('the route starts low beneath high wrists, crests above them, and bends in depth to clear a planet', () => {
   const left = { x: -2.7, y: .11 }, right = { x: 2.5, y: .19 };
-  const planet = { x: -.85, y: .40, hw: .26, hh: .28, backZ: -.5, ring: true };
+  const planet = { x: -.85, y: .40, hw: .26, hh: .28, z: -29, depthRadius: 1 };
   const points = Array.from({ length: 97 }, () => ({}));
   meteorPath(left, right, wall, [planet], 1, points);
   const [first, middle, last] = [points[0], points[48], points.at(-1)];
@@ -43,6 +43,23 @@ test('the route starts low beneath high wrists, crests above them, and bends in 
   assert.ok(near.length > 3);
   assert.ok(near.every(p => ((p.x - planet.x) / planet.hw) ** 2 + ((p.y - planet.y) / planet.hh) ** 2 > 1));
   assert.ok(Math.max(...near.map(p => p.z)) - Math.min(...near.map(p => p.z)) > .2);
+});
+
+test('an intersecting small planet gets an occasional loop with near and far sides', () => {
+  const left = { x: -3, y: 0 }, right = { x: 3, y: 0 };
+  const planet = { x: 0, y: wall.height * .32, hw: .27, hh: .26, z: -29, depthRadius: 1 };
+  const points = Array.from({ length: 161 }, () => ({}));
+  const hasBacktrack = () => points.some((point, i) => i > 0 && point.x < points[i - 1].x - .001);
+  meteorPath(left, right, wall, [planet], 1, points);
+  assert.equal(hasBacktrack(), false);
+  meteorPath(left, right, wall, [planet], 3.5, points);
+  assert.ok(hasBacktrack());
+  const loopPoints = points.slice(74, 87);
+  assert.ok(Math.min(...loopPoints.map(point => point.z)) < planet.z - planet.depthRadius);
+  assert.ok(Math.max(...loopPoints.map(point => point.z)) > planet.z + planet.depthRadius);
+  assert.deepEqual([points[0].x, points.at(-1).x], [left.x, right.x]);
+  meteorPath(left, right, wall, [{ ...planet, y: -.35 }], 3.5, points);
+  assert.equal(hasBacktrack(), false);
 });
 
 test('the arc leaves both actual wrist heights gently even near the bottom of the wall', () => {

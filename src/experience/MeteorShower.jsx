@@ -29,7 +29,7 @@ function guideGeometry() {
   return geometry;
 }
 
-export default function MeteorShower({ engine, astronautBounds, preview }) {
+export default function MeteorShower({ engine, preview }) {
   const root = useRef(), guide = useRef(), markers = useRef(), figures = useRef();
   const state = useMemo(() => ({
     gesture: new MeteorGesture(), alpha: 0, time: 0, pair: null,
@@ -87,7 +87,7 @@ export default function MeteorShower({ engine, astronautBounds, preview }) {
       return;
     }
     state.time += step;
-    const obstacles = [];
+    const planets = [];
     for (const name of ['CrustedGasPlanet', 'EclipseSilhouette']) {
       const body = root.current.parent.getObjectByName(name);
       if (!body?.visible) continue;
@@ -95,19 +95,9 @@ export default function MeteorShower({ engine, astronautBounds, preview }) {
       body.getWorldScale(state.scale);
       const center = worldToScreen(state.point);
       const radius = state.scale.x / depthScale(state.point.z) * 1.12;
-      obstacles.push({ ...center, hw: radius, hh: radius, backZ: state.point.z - state.scale.z - .22, ring: true });
+      planets.push({ ...center, hw: radius, hh: radius, z: state.point.z, depthRadius: state.scale.z });
     }
-    for (const name of ['HeroProduct', 'VisitorBottle']) {
-      for (const body of root.current.parent.getObjectsByProperty('name', name)) {
-        if (body.visible && body.userData.slot) obstacles.push({ ...body.userData.slot, backZ: 1 });
-      }
-    }
-    const astronaut = astronautBounds.current;
-    if (astronaut) obstacles.push({
-      x: (astronaut.left + astronaut.right) / 2, y: (astronaut.bottom + astronaut.top) / 2,
-      hw: (astronaut.right - astronaut.left) / 2, hh: (astronaut.top - astronaut.bottom) / 2, backZ: -1,
-    });
-    meteorPath(state.pair.left.wrist, state.pair.right.wrist, wall, obstacles, state.time, state.target);
+    meteorPath(state.pair.left.wrist, state.pair.right.wrist, wall, planets, state.time, state.target);
     const positions = geometry.getAttribute('position');
     for (let i = 0; i <= SEGMENTS; i++) {
       const endDistance = Math.min(i, SEGMENTS - i);

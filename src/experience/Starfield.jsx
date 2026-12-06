@@ -912,7 +912,7 @@ export default function Starfield({
         {(!wallRender || wallRender.pulseSweep) && <Eclipse engine={engine} plate={wallRender} astronautBounds={astronautBounds} planets={planets}/>}
         {!wallRender && <Astronaut engine={engine} screenBounds={astronautBounds} planets={planets}/>}
         {!wallRender && <QuietBrandingOverlay engine={engine} mode="pulse"/>}
-        {!wallRender && mode === 'pulse' && meteorShower && <MeteorShower engine={engine} astronautBounds={astronautBounds} preview={meteorPreview} />}
+        {!wallRender && mode === 'pulse' && meteorShower && <MeteorShower engine={engine} preview={meteorPreview} />}
       </group>}
       <Skeletons engine={engine} visible={settings.skeletons} />
       <Post wallRender={wallRender} pulseRoot={pulseRoot} blushRoot={blushRoot} setOverlap={setOverlap} bloom={settings.bloom} mode={mode} onReady={onReady} onModeChange={onModeChange} modeRequest={modeRequest} />
