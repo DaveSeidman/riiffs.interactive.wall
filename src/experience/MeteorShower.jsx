@@ -8,58 +8,47 @@ import { smoothMotion } from './smooth-motion.js';
 
 const SEGMENTS = 96;
 const CONTROL_SEGMENTS = 24;
-const MARKERS = 6;
+const PARTICLES_PER_SIDE = 38;
+const PARTICLE_COUNT = PARTICLES_PER_SIDE * 2;
 const MARKER_SPEED = 1.05 / 4;
-const MARKER_SPACING_SECONDS = .92;
-const LEFT = new THREE.Color('#a0ddff');
-const RIGHT = new THREE.Color('#ff9fcb');
+const EMISSION_SPACING = .15;
 
-function guideGeometry() {
+function particleGeometry() {
   const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array((SEGMENTS + 1) * 6), 3));
-  const colors = new Float32Array((SEGMENTS + 1) * 6), indices = [];
-  const color = new THREE.Color();
-  for (let i = 0; i <= SEGMENTS; i++) {
-    color.copy(LEFT).lerp(RIGHT, i / SEGMENTS);
-    color.toArray(colors, i * 6);
-    color.toArray(colors, i * 6 + 3);
-    if (i < SEGMENTS) {
-      const j = i * 2;
-      indices.push(j, j + 1, j + 2, j + 1, j + 3, j + 2);
-    }
-  }
-  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  geometry.setAttribute('aDistance', new THREE.BufferAttribute(new Float32Array((SEGMENTS + 1) * 2), 1));
-  geometry.setIndex(indices);
+  geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(PARTICLE_COUNT * 3), 3));
+  geometry.setAttribute('aLight', new THREE.BufferAttribute(new Float32Array(PARTICLE_COUNT), 1));
+  geometry.setAttribute('aRadius', new THREE.BufferAttribute(new Float32Array(PARTICLE_COUNT), 1));
+  geometry.setAttribute('aSeed', new THREE.BufferAttribute(
+    Float32Array.from({ length: PARTICLE_COUNT }, (_, i) => ((i + 1) * .754877666) % 1), 1,
+  ));
   return geometry;
 }
 
-const guideVertex = `
-  attribute float aDistance;
-  varying float vDistance;
-  varying vec3 vColor;
+const particleVertex = `
+  attribute float aLight, aRadius, aSeed;
+  varying float vLight, vSeed;
   void main() {
-    vDistance = aDistance;
-    vColor = color;
+    vLight = aLight;
+    vSeed = aSeed;
+    gl_PointSize = aRadius;
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
   }
 `;
-const guideFragment = `
-  uniform vec2 uReach;
-  uniform float uLength, uFeather, uOpacity;
-  varying float vDistance;
-  varying vec3 vColor;
+const particleFragment = `
+  varying float vLight, vSeed;
   void main() {
-    float lead = max(uReach.x - vDistance, uReach.y - (uLength - vDistance));
-    float opacity = uOpacity * smoothstep(0., uFeather, lead);
-    if (opacity < .001) discard;
-    gl_FragColor = vec4(vColor, opacity);
-    #include <colorspace_fragment>
+    float r = length(gl_PointCoord - .5) * 2.;
+    if (r > 1. || vLight < .001) discard;
+    float core = exp(-r*r*24.);
+    float halo = exp(-r*r*5.)*.22;
+    vec3 color = mix(vec3(.40,.58,1.), vec3(1.,.39,.69), vSeed);
+    color = mix(color, vec3(.92,.94,1.), core * .68);
+    gl_FragColor = vec4(color * (core + halo) * vLight, 1.);
   }
 `;
 
 export default function MeteorShower({ engine, preview }) {
-  const root = useRef(), guide = useRef(), markers = useRef(), figures = useRef();
+  const root = useRef(), stars = useRef(), figures = useRef();
   const state = useMemo(() => {
     const controlPoints = Array.from({ length: CONTROL_SEGMENTS + 1 }, () => new THREE.Vector3());
     return {
@@ -72,22 +61,16 @@ export default function MeteorShower({ engine, preview }) {
       reveal: Array.from({ length: 2 }, () => ({
         position: new THREE.Vector3(), velocity: new THREE.Vector3(), target: new THREE.Vector3(),
       })),
-      trails: Array.from({ length: MARKERS * 2 }, () => ({ distance: 0, age: 0 })),
-      point: new THREE.Vector3(), scale: new THREE.Vector3(), marker: new THREE.Object3D(),
+      particles: Array.from({ length: PARTICLE_COUNT }, (_, i) => ({
+        distance: 0, age: 0, phase: i * 2.39996323, spread: .62 + ((i + 1) * .618034 % 1) * .62,
+      })),
+      point: new THREE.Vector3(), scale: new THREE.Vector3(),
       demoTime: 0, preview: false,
     };
   }, []);
-  const geometry = useMemo(guideGeometry, []);
-  const guideUniforms = useMemo(() => ({
-    uReach: { value: new THREE.Vector2() }, uLength: { value: 0 },
-    uFeather: { value: .1 }, uOpacity: { value: 0 },
-  }), []);
+  const geometry = useMemo(particleGeometry, []);
   const figureBuffer = useMemo(() => [new Float32Array(BONES.length * 4 * 3), 3], []);
   useEffect(() => () => geometry.dispose(), [geometry]);
-  useEffect(() => {
-    for (let i = 0; i < MARKERS * 2; i++) markers.current.setColorAt(i, i < MARKERS ? LEFT : RIGHT);
-    markers.current.instanceColor.needsUpdate = true;
-  }, []);
   useFrame((_, dt) => {
     const { wall, source } = engine;
     const step = engine.paused ? 0 : Math.min(dt, .05);
@@ -116,7 +99,7 @@ export default function MeteorShower({ engine, preview }) {
     state.pair = pair ?? state.pair;
     const drawing = !!pair || (!!state.pair && state.alpha > .002);
     root.current.visible = preview || drawing;
-    guide.current.visible = markers.current.visible = drawing;
+    stars.current.visible = drawing;
     root.current.userData.active = !!pair;
     if (!drawing) {
       state.pair = null;
@@ -136,7 +119,6 @@ export default function MeteorShower({ engine, preview }) {
       planets.push({ ...center, hw: radius, hh: radius, z: state.point.z, depthRadius: state.scale.z });
     }
     meteorPath(state.pair.left.wrist, state.pair.right.wrist, wall, planets, state.time, state.target);
-    const positions = geometry.getAttribute('position'), distances = geometry.getAttribute('aDistance');
     for (let i = 0; i <= CONTROL_SEGMENTS; i++) {
       const point = state.curve.points[i];
       if (state.pathReady) advanceMeteorPoint(point, state.velocity[i], state.target[i], step, wall.height);
@@ -163,40 +145,21 @@ export default function MeteorShower({ engine, preview }) {
       advanceMeteorPoint(reveal.position, reveal.velocity, reveal.target, step, wall.height);
     }
     if (!state.pathReady) {
-      state.trails.forEach((trail, i) => {
-        trail.distance = 0;
-        trail.age = -(i % MARKERS) * MARKER_SPACING_SECONDS;
+      state.particles.forEach((particle, i) => {
+        particle.distance = 0;
+        particle.age = -(i % PARTICLES_PER_SIDE) * EMISSION_SPACING;
       });
       state.pathReady = true;
     }
-    for (let i = 0; i <= SEGMENTS; i++) {
-      const point = state.samples[i];
-      const before = state.samples[Math.max(0, i - 1)], after = state.samples[Math.min(SEGMENTS, i + 1)];
-      const dx = after.x - before.x, dy = after.y - before.y;
-      const width = wall.height * .0028 / Math.max(.001, Math.hypot(dx, dy));
-      screenToWorld({ x: point.x - dy * width, y: point.y + dx * width }, point.z, state.point);
-      positions.setXYZ(i * 2, state.point.x, state.point.y, state.point.z);
-      screenToWorld({ x: point.x + dy * width, y: point.y - dx * width }, point.z, state.point);
-      positions.setXYZ(i * 2 + 1, state.point.x, state.point.y, state.point.z);
-      distances.setX(i * 2, state.distance[i]);
-      distances.setX(i * 2 + 1, state.distance[i]);
-    }
-    positions.needsUpdate = true;
-    distances.needsUpdate = true;
     const reaches = state.reveal.map(side => Math.max(0, side.position.x));
-    const uniforms = guide.current.material.uniforms;
-    uniforms.uReach.value.set(...reaches);
-    uniforms.uLength.value = length;
-    uniforms.uFeather.value = feather;
-    uniforms.uOpacity.value = state.alpha * .68;
-    markers.current.material.opacity = state.alpha;
-    for (let i = 0; i < MARKERS * 2; i++) {
-      const side = i < MARKERS ? 0 : 1;
-      const trail = state.trails[i], end = sideLengths[side];
-      trail.age += step;
-      const speed = wall.height * MARKER_SPEED * THREE.MathUtils.smoothstep(trail.age, 0, .72);
-      trail.distance += speed * step;
-      const traveled = Math.min(trail.distance, end);
+    const { position, aLight, aRadius, aSeed } = geometry.attributes;
+    for (let i = 0; i < PARTICLE_COUNT; i++) {
+      const side = i < PARTICLES_PER_SIDE ? 0 : 1;
+      const particle = state.particles[i], end = sideLengths[side];
+      particle.age += step;
+      const speed = wall.height * MARKER_SPEED * THREE.MathUtils.smoothstep(particle.age, 0, .72);
+      particle.distance += speed * step;
+      const traveled = Math.min(particle.distance, end);
       const distance = side === 0 ? traveled : length - traveled;
       const visibility = THREE.MathUtils.smoothstep(traveled, 0, feather)
         * THREE.MathUtils.smoothstep(end - traveled, 0, feather)
@@ -205,16 +168,28 @@ export default function MeteorShower({ engine, preview }) {
       while (index < SEGMENTS - 1 && state.distance[index + 1] < distance) index++;
       const fraction = (distance - state.distance[index]) / Math.max(.0001, state.distance[index + 1] - state.distance[index]);
       state.point.copy(state.samples[index]).lerp(state.samples[index + 1], fraction);
-      screenToWorld(state.point, state.point.z + .014, state.marker.position);
-      state.marker.scale.setScalar(visibility * depthScale(state.point.z) * wall.height * .006);
-      state.marker.updateMatrix();
-      markers.current.setMatrixAt(i, state.marker.matrix);
-      if (trail.distance >= end) {
-        trail.distance = 0;
-        trail.age = -.72;
+      const before = state.samples[Math.max(0, index - 1)], after = state.samples[Math.min(SEGMENTS, index + 2)];
+      const dx = after.x - before.x, dy = after.y - before.y;
+      const angle = particle.phase + (side === 0 ? 1 : -1) * traveled / (wall.height * .35) * Math.PI * 2;
+      const front = Math.sin(angle);
+      const radius = wall.height * .061 * particle.spread
+        * THREE.MathUtils.smoothstep(traveled, 0, feather * 2)
+        * THREE.MathUtils.smoothstep(end - traveled, 0, feather * 2);
+      const lateral = radius * Math.cos(angle) / Math.max(.0001, Math.hypot(dx, dy));
+      state.point.x -= dy * lateral;
+      state.point.y += dx * lateral;
+      const z = state.point.z + front * radius * depthScale(state.point.z) * 1.6;
+      screenToWorld(state.point, z, state.point);
+      position.setXYZ(i, state.point.x, state.point.y, state.point.z);
+      const seed = aSeed.getX(i), sparkle = .86 + .14 * Math.sin(particle.age * 3 + particle.phase);
+      aLight.setX(i, state.alpha * visibility * sparkle * (.95 + seed * 1.8) * (.84 + front * .16));
+      aRadius.setX(i, (5.5 + 9 * seed ** 3) * (.91 + front * .09));
+      if (particle.distance >= end) {
+        particle.distance = 0;
+        particle.age = -.46 - seed * .6;
       }
     }
-    markers.current.instanceMatrix.needsUpdate = true;
+    position.needsUpdate = aLight.needsUpdate = aRadius.needsUpdate = true;
   });
   return <group ref={root} name="MeteorShowerPreview" visible={false}>
     {preview && <lineSegments ref={figures} name="MeteorDemoPoses" frustumCulled={false} renderOrder={10}>
@@ -223,13 +198,9 @@ export default function MeteorShower({ engine, preview }) {
       </bufferGeometry>
       <lineBasicMaterial color="#b8d7ff" transparent opacity={.48} depthWrite={false} depthTest={false} toneMapped={false} />
     </lineSegments>}
-    <mesh ref={guide} geometry={geometry} frustumCulled={false} renderOrder={8}>
-      <shaderMaterial vertexShader={guideVertex} fragmentShader={guideFragment} uniforms={guideUniforms}
-        vertexColors side={THREE.DoubleSide} transparent depthWrite={false} toneMapped={false} />
-    </mesh>
-    <instancedMesh ref={markers} args={[null, null, MARKERS * 2]} frustumCulled={false} renderOrder={9}>
-      <sphereGeometry args={[1, 8, 6]} />
-      <meshBasicMaterial transparent depthWrite={false} toneMapped={false} />
-    </instancedMesh>
+    <points ref={stars} name="MeteorStars" geometry={geometry} frustumCulled={false} renderOrder={9}>
+      <shaderMaterial vertexShader={particleVertex} fragmentShader={particleFragment} transparent
+        blending={THREE.AdditiveBlending} depthWrite={false} toneMapped={false} />
+    </points>
   </group>;
 }
